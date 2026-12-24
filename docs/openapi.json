@@ -351,6 +351,82 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HumanPanelVoteRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "critique": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Critique"
+          },
+          "override_reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Reason"
+          },
+          "override_verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "nominated",
+                  "quarantined"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Verdict"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "vote": {
+            "anyOf": [
+              {
+                "enum": [
+                  "nominate",
+                  "pass"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vote"
+          }
+        },
+        "title": "HumanPanelVoteRequest",
+        "type": "object"
+      },
       "Intervention": {
         "additionalProperties": false,
         "properties": {
@@ -374,6 +450,58 @@
           "reason"
         ],
         "title": "Intervention",
+        "type": "object"
+      },
+      "JudgeClipRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "auto_quarantine": {
+            "default": true,
+            "title": "Auto Quarantine",
+            "type": "boolean"
+          },
+          "min_avg_score": {
+            "default": 65.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Min Avg Score",
+            "type": "number"
+          },
+          "nomination_threshold": {
+            "default": 60.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Nomination Threshold",
+            "type": "number"
+          },
+          "platform": {
+            "enum": [
+              "YouTube Shorts",
+              "Instagram Reels",
+              "TikTok",
+              "Facebook Reels",
+              "X",
+              "Threads"
+            ],
+            "title": "Platform",
+            "type": "string"
+          },
+          "use_ai": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Ai"
+          }
+        },
+        "required": [
+          "platform"
+        ],
+        "title": "JudgeClipRequest",
         "type": "object"
       },
       "Links": {
@@ -404,6 +532,22 @@
           "links"
         ],
         "title": "Links",
+        "type": "object"
+      },
+      "ManualQuarantineRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "ManualQuarantineRequest",
         "type": "object"
       },
       "ObservationBody": {
@@ -676,6 +820,18 @@
           "authorized"
         ],
         "title": "PublishPlanInput",
+        "type": "object"
+      },
+      "QuarantinePurgeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "dry_run": {
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          }
+        },
+        "title": "QuarantinePurgeRequest",
         "type": "object"
       },
       "RefillRunInput": {
@@ -3722,6 +3878,366 @@
         "summary": "Save Rights",
         "tags": [
           "Operator"
+        ]
+      }
+    },
+    "/api/v1/panel/clips/{clip_id}/judge": {
+      "post": {
+        "operationId": "judge_clip_api_v1_panel_clips__clip_id__judge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "clip_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Clip Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JudgeClipRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Judge Clip",
+        "tags": [
+          "Test Crowd & Quarantine"
+        ]
+      }
+    },
+    "/api/v1/panel/personas": {
+      "get": {
+        "operationId": "personas_api_v1_panel_personas_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Personas",
+        "tags": [
+          "Test Crowd & Quarantine"
+        ]
+      }
+    },
+    "/api/v1/panel/quarantine": {
+      "get": {
+        "operationId": "quarantine_list_api_v1_panel_quarantine_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_history",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include History",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Quarantine List",
+        "tags": [
+          "Test Crowd & Quarantine"
+        ]
+      }
+    },
+    "/api/v1/panel/quarantine/purge": {
+      "post": {
+        "operationId": "purge_expired_quarantine_api_v1_panel_quarantine_purge_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuarantinePurgeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Purge Expired Quarantine",
+        "tags": [
+          "Test Crowd & Quarantine"
+        ]
+      }
+    },
+    "/api/v1/panel/quarantine/{clip_id}": {
+      "post": {
+        "operationId": "manual_quarantine_api_v1_panel_quarantine__clip_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "clip_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Clip Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualQuarantineRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Manual Quarantine",
+        "tags": [
+          "Test Crowd & Quarantine"
+        ]
+      }
+    },
+    "/api/v1/panel/quarantine/{clip_id}/restore": {
+      "post": {
+        "operationId": "restore_from_quarantine_api_v1_panel_quarantine__clip_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "clip_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Clip Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore From Quarantine",
+        "tags": [
+          "Test Crowd & Quarantine"
+        ]
+      }
+    },
+    "/api/v1/panel/sessions": {
+      "get": {
+        "operationId": "sessions_api_v1_panel_sessions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "platform",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "YouTube Shorts",
+                    "Instagram Reels",
+                    "TikTok",
+                    "Facebook Reels",
+                    "X",
+                    "Threads"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sessions",
+        "tags": [
+          "Test Crowd & Quarantine"
+        ]
+      }
+    },
+    "/api/v1/panel/sessions/{session_id}/vote": {
+      "post": {
+        "operationId": "human_panel_vote_api_v1_panel_sessions__session_id__vote_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HumanPanelVoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Human Panel Vote",
+        "tags": [
+          "Test Crowd & Quarantine"
         ]
       }
     },

@@ -1,6 +1,6 @@
 # ClipFlow AI — Comprehensive V1 Documentation & Operations Runbook
 
-> **Version:** V1.0 Production-Hardened Baseline (Schema Revision `0016`, 85 OpenAPI paths, 27 application tables, 11 Next.js routes)
+> **Version:** V1.1 Production-Hardened Baseline (Schema Revision `0017`, 93 OpenAPI paths, 30 application tables, 12 Next.js routes)
 > **Updated:** 24 December 2026
 > **Scope:** Single-owner autonomous short-form video production and distribution workspace (`R01–R13`, `B00–B12`).
 
@@ -86,7 +86,7 @@ All workers default to safe dry-run / non-destructive operation unless explicit 
 
 ---
 
-## 4. Database Schema (Alembic Revision `0016` · 27 Application Tables)
+## 4. Database Schema (Alembic Revision `0017` · 30 Application Tables)
 
 | Revision | Tables | Responsibility |
 |---|---|---|
@@ -102,6 +102,7 @@ All workers default to safe dry-run / non-destructive operation unless explicit 
 | `0014` | `metric_snapshots`, `replenishment_runs`, `cleanup_events` (+ `lifecycle_settings.automatic_cleanup`, `cleanup_frequency`) | Verified post performance snapshots, idle refill audit log, and retention cleanup tombstones |
 | `0015` | `destination_connections` | Non-secret provider connection state, external account IDs, Keychain refs, scopes, and brand handles |
 | `0016` | `worker_heartbeats`, `operational_alerts` | Live per-worker heartbeat monitoring (`processing`, `autopilot`, `delivery`, `lifecycle`, `supervisor`) and operator alert history with optional HTTPS webhook notifications |
+| `0017` | `panel_sessions`, `panel_votes`, `quarantined_clips` | Platform-specific 5-judge test crowd sessions, individual votes/human overrides, and 30-day Quarantine Bin tracking (`storage/quarantine/`) |
 
 Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `docs/orm.sql`.
 
@@ -116,6 +117,7 @@ Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `do
 | `/processing` | **Processing** | Job queue progress, stage tracking, attempt history, retry failed/interrupted jobs |
 | `/clips` | **Clip Library** | Search, filter, sort, pagination, Range-206 video preview, QC report, 8-dimension scoring breakdown, metadata editor, readiness & download |
 | `/reviews` | **Review Queue** | Human approve, reject, reopen, reason logging, full audit trail |
+| `/panel` | **Test Crowd** | Platform-specific 5-judge community test crowd (YT, IG, TikTok, FB, X, Threads), nomination voting, human judge override, and 30-day Quarantine Bin with 1-click restore & purge preview |
 | `/discovery` | **Discovery** | Opt-in YouTube channel/video search, evidence-based niche & trend ranking, idle replenishment preview, dry-run/guarded enqueue, run audit history |
 | `/autopilot` | **Autopilot** | Paused-first policy creation, pause/resume, adaptive review window editor (1–180 min), clip hold/release, per-clip dry-run eligibility & handoff inspection |
 | `/accounts` | **Accounts** | Server credential readiness panel, 6-platform destination profiles, Google OAuth / Keychain connect & disconnect, brand handle binding, 6-platform capability & release-gate matrix |
@@ -125,7 +127,7 @@ Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `do
 
 ---
 
-## 6. REST API Surface (85 Paths)
+## 6. REST API Surface (93 Paths)
 
 Full machine-readable contract: `docs/openapi.json`.
 
@@ -143,6 +145,9 @@ Full machine-readable contract: `docs/openapi.json`.
   - Job listing/status/retry/result; clip search/filter/stats/scoring/preview/download/readiness; approve/reject/reopen/history; metadata PATCH; **editable captions & framing/loudnorm re-render** (`GET/PUT /api/v1/clips/{id}/captions` supporting `blur_fill`, `smart_crop`, `pad`, and `-14 LUFS loudnorm`)
 - **Autopilot & Rights (`/api/v1/operator/*`)**
   - Dashboard, paused-first policy toggle, review window editor, hold/release intervention, per-clip dry-run, source rights verify/append/revoke
+- **Test Crowd Judges & 30-Day Quarantine (`/api/v1/panel/*`)**
+  - `GET /api/v1/panel/personas`, `GET /api/v1/panel/sessions`, `POST /api/v1/panel/clips/{clip_id}/judge`, `POST /api/v1/panel/sessions/{session_id}/vote`
+  - `GET /api/v1/panel/quarantine`, `POST /api/v1/panel/quarantine/{clip_id}`, `POST /api/v1/panel/quarantine/{clip_id}/restore`, `POST /api/v1/panel/quarantine/purge`
 - **Accounts, Scheduling, Media Staging & Guarded Delivery (`/api/v1/distribution/*`)**
   - `GET /api/v1/distribution`, `GET /api/v1/distribution/capabilities`, `GET /api/v1/distribution/credentials-status`
   - `POST /api/v1/distribution/destinations`, `PUT .../brand`, `POST .../connect`, `POST .../disconnect`, `GET .../recommended-slots`
@@ -197,7 +202,7 @@ gh repo create clipflow-ai --private --source=. --remote=origin --push
 ## 9. Testing, Capacity & Backup/Restore Verification
 
 ```sh
-# Backend full isolated regression suite (1,930 tests)
+# Backend full isolated regression suite (1,932 tests)
 cd clipflow-ai/backend
 env -u OPENAI_API_KEY -u YOUTUBE_API_KEY -u CLIPFLOW_DRIVE_ACCESS_TOKEN \
   -u CLIPFLOW_GOOGLE_CLIENT_ID -u CLIPFLOW_GOOGLE_CLIENT_SECRET \

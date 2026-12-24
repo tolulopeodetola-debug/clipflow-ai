@@ -32,11 +32,18 @@ CREATE INDEX ix_metric_snapshots_plan_id ON metric_snapshots (plan_id);
 CREATE INDEX ix_metric_snapshots_workspace_id ON metric_snapshots (workspace_id);
 CREATE INDEX ix_operational_alerts_created_at ON operational_alerts (created_at);
 CREATE INDEX ix_operational_alerts_workspace_id ON operational_alerts (workspace_id);
+CREATE INDEX ix_panel_sessions_clip_asset_id ON panel_sessions (clip_asset_id);
+CREATE INDEX ix_panel_sessions_created_at ON panel_sessions (created_at);
+CREATE INDEX ix_panel_sessions_workspace_id ON panel_sessions (workspace_id);
+CREATE INDEX ix_panel_votes_session_id ON panel_votes (session_id);
 CREATE INDEX ix_processing_jobs_created_at ON processing_jobs (created_at);
 CREATE INDEX ix_processing_jobs_status ON processing_jobs (status);
 CREATE INDEX ix_processing_jobs_video_id ON processing_jobs (video_id);
 CREATE INDEX ix_publishing_handoff_policy_created ON publishing_handoffs (policy_id, created_at);
 CREATE INDEX ix_publishing_handoff_workspace_created ON publishing_handoffs (workspace_id, created_at);
+CREATE INDEX ix_quarantined_clips_clip_asset_id ON quarantined_clips (clip_asset_id);
+CREATE INDEX ix_quarantined_clips_delete_after_at ON quarantined_clips (delete_after_at);
+CREATE INDEX ix_quarantined_clips_workspace_id ON quarantined_clips (workspace_id);
 CREATE INDEX ix_replenishment_runs_workspace_id ON replenishment_runs (workspace_id);
 CREATE INDEX ix_review_decisions_clip_asset_id ON review_decisions (clip_asset_id);
 CREATE INDEX ix_review_decisions_created_at ON review_decisions (created_at);
@@ -409,6 +416,50 @@ CREATE TABLE operational_alerts (
 	CONSTRAINT ck_operational_alert_severity CHECK (severity IN ('info','warning','critical')), 
 	FOREIGN KEY(workspace_id) REFERENCES workspaces (id)
 );
+CREATE TABLE panel_sessions (
+	id VARCHAR(36) NOT NULL, 
+	workspace_id VARCHAR(36) NOT NULL, 
+	clip_asset_id VARCHAR(36) NOT NULL, 
+	platform VARCHAR(32) NOT NULL, 
+	judge_mode VARCHAR(24) DEFAULT 'heuristic_local' NOT NULL, 
+	panel_size INTEGER DEFAULT '5' NOT NULL, 
+	nomination_threshold FLOAT DEFAULT '60.0' NOT NULL, 
+	min_avg_score FLOAT DEFAULT '65.0' NOT NULL, 
+	yes_votes INTEGER DEFAULT '0' NOT NULL, 
+	no_votes INTEGER DEFAULT '0' NOT NULL, 
+	approval_pct FLOAT DEFAULT '0.0' NOT NULL, 
+	average_score FLOAT DEFAULT '0.0' NOT NULL, 
+	verdict VARCHAR(24) NOT NULL, 
+	human_override_verdict VARCHAR(24), 
+	human_override_reason VARCHAR(500), 
+	human_override_at DATETIME, 
+	summary VARCHAR(500) NOT NULL, 
+	created_at DATETIME NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT ck_panel_judge_mode CHECK (judge_mode IN ('openai_ai','heuristic_local','hybrid')), 
+	CONSTRAINT ck_panel_verdict CHECK (verdict IN ('nominated','quarantined')), 
+	CONSTRAINT ck_panel_override_verdict CHECK (human_override_verdict IS NULL OR human_override_verdict IN ('nominated','quarantined')), 
+	FOREIGN KEY(workspace_id) REFERENCES workspaces (id), 
+	FOREIGN KEY(clip_asset_id) REFERENCES clip_assets (id)
+);
+CREATE TABLE panel_votes (
+	id VARCHAR(36) NOT NULL, 
+	session_id VARCHAR(36) NOT NULL, 
+	judge_type VARCHAR(16) DEFAULT 'ai_persona' NOT NULL, 
+	persona_id VARCHAR(64) NOT NULL, 
+	persona_name VARCHAR(100) NOT NULL, 
+	persona_role VARCHAR(160) NOT NULL, 
+	vote VARCHAR(16) NOT NULL, 
+	score FLOAT NOT NULL, 
+	hook_reaction VARCHAR(200) NOT NULL, 
+	critique VARCHAR(500) NOT NULL, 
+	created_at DATETIME NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT ck_panel_vote_type CHECK (judge_type IN ('ai_persona','human')), 
+	CONSTRAINT ck_panel_vote_choice CHECK (vote IN ('nominate','pass')), 
+	CONSTRAINT ck_panel_vote_score CHECK (score >= 0 AND score <= 100), 
+	FOREIGN KEY(session_id) REFERENCES panel_sessions (id) ON DELETE CASCADE
+);
 CREATE TABLE processing_jobs (
 	id VARCHAR(36) NOT NULL, 
 	video_id VARCHAR(36) NOT NULL, 
@@ -460,6 +511,30 @@ CREATE TABLE publishing_handoffs (
 	CONSTRAINT ck_publishing_handoff_approval_origin CHECK (approval_origin IN ('human', 'automation')), 
 	CONSTRAINT ck_publishing_handoff_lifecycle_version CHECK (lifecycle_version >= 2), 
 	CONSTRAINT ck_publishing_handoff_timestamp_order CHECK (created_at >= approved_at)
+);
+CREATE TABLE quarantined_clips (
+	id VARCHAR(36) NOT NULL, 
+	workspace_id VARCHAR(36) NOT NULL, 
+	clip_asset_id VARCHAR(36) NOT NULL, 
+	panel_session_id VARCHAR(36), 
+	original_clip_path VARCHAR(500) NOT NULL, 
+	quarantine_clip_path VARCHAR(500) NOT NULL, 
+	original_caption_path VARCHAR(500), 
+	quarantine_caption_path VARCHAR(500), 
+	file_size_bytes INTEGER DEFAULT '0' NOT NULL, 
+	sha256 VARCHAR(64), 
+	reason VARCHAR(500) NOT NULL, 
+	status VARCHAR(24) DEFAULT 'quarantined' NOT NULL, 
+	quarantined_at DATETIME NOT NULL, 
+	delete_after_at DATETIME NOT NULL, 
+	restored_at DATETIME, 
+	purged_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT ck_quarantine_status CHECK (status IN ('quarantined','restored','purged')), 
+	CONSTRAINT ck_quarantine_size CHECK (file_size_bytes >= 0), 
+	FOREIGN KEY(workspace_id) REFERENCES workspaces (id), 
+	FOREIGN KEY(clip_asset_id) REFERENCES clip_assets (id), 
+	FOREIGN KEY(panel_session_id) REFERENCES panel_sessions (id)
 );
 CREATE TABLE replenishment_runs (
 	id VARCHAR(36) NOT NULL, 

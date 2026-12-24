@@ -473,6 +473,39 @@ CREATE UNIQUE INDEX uq_clip_scores_final_identity ON clip_scores (clip_asset_id,
 
 CREATE UNIQUE INDEX uq_clip_scores_preliminary_identity ON clip_scores (candidate_id, policy_id) WHERE scoring_stage = 'preliminary';
 
+CREATE TABLE panel_sessions (
+	id VARCHAR(36) NOT NULL, 
+	workspace_id VARCHAR(36) NOT NULL, 
+	clip_asset_id VARCHAR(36) NOT NULL, 
+	platform VARCHAR(32) NOT NULL, 
+	judge_mode VARCHAR(24) NOT NULL, 
+	panel_size INTEGER NOT NULL, 
+	nomination_threshold FLOAT NOT NULL, 
+	min_avg_score FLOAT NOT NULL, 
+	yes_votes INTEGER NOT NULL, 
+	no_votes INTEGER NOT NULL, 
+	approval_pct FLOAT NOT NULL, 
+	average_score FLOAT NOT NULL, 
+	verdict VARCHAR(24) NOT NULL, 
+	human_override_verdict VARCHAR(24), 
+	human_override_reason VARCHAR(500), 
+	human_override_at DATETIME, 
+	summary VARCHAR(500) NOT NULL, 
+	created_at DATETIME NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT ck_panel_judge_mode CHECK (judge_mode IN ('openai_ai','heuristic_local','hybrid')), 
+	CONSTRAINT ck_panel_verdict CHECK (verdict IN ('nominated','quarantined')), 
+	CONSTRAINT ck_panel_override_verdict CHECK (human_override_verdict IS NULL OR human_override_verdict IN ('nominated','quarantined')), 
+	FOREIGN KEY(workspace_id) REFERENCES workspaces (id), 
+	FOREIGN KEY(clip_asset_id) REFERENCES clip_assets (id)
+);
+
+CREATE INDEX ix_panel_sessions_clip_asset_id ON panel_sessions (clip_asset_id);
+
+CREATE INDEX ix_panel_sessions_created_at ON panel_sessions (created_at);
+
+CREATE INDEX ix_panel_sessions_workspace_id ON panel_sessions (workspace_id);
+
 CREATE TABLE review_decisions (
 	id VARCHAR(36) NOT NULL, 
 	clip_asset_id VARCHAR(36) NOT NULL, 
@@ -534,6 +567,58 @@ CREATE INDEX ix_clip_autopilot_policy_state ON clip_autopilots (policy_id, state
 CREATE INDEX ix_clip_autopilot_state_deadline ON clip_autopilots (state, review_deadline_at);
 
 CREATE INDEX ix_clip_autopilots_score_id ON clip_autopilots (score_id);
+
+CREATE TABLE panel_votes (
+	id VARCHAR(36) NOT NULL, 
+	session_id VARCHAR(36) NOT NULL, 
+	judge_type VARCHAR(16) NOT NULL, 
+	persona_id VARCHAR(64) NOT NULL, 
+	persona_name VARCHAR(100) NOT NULL, 
+	persona_role VARCHAR(160) NOT NULL, 
+	vote VARCHAR(16) NOT NULL, 
+	score FLOAT NOT NULL, 
+	hook_reaction VARCHAR(200) NOT NULL, 
+	critique VARCHAR(500) NOT NULL, 
+	created_at DATETIME NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT ck_panel_vote_type CHECK (judge_type IN ('ai_persona','human')), 
+	CONSTRAINT ck_panel_vote_choice CHECK (vote IN ('nominate','pass')), 
+	CONSTRAINT ck_panel_vote_score CHECK (score >= 0 AND score <= 100), 
+	FOREIGN KEY(session_id) REFERENCES panel_sessions (id) ON DELETE CASCADE
+);
+
+CREATE INDEX ix_panel_votes_session_id ON panel_votes (session_id);
+
+CREATE TABLE quarantined_clips (
+	id VARCHAR(36) NOT NULL, 
+	workspace_id VARCHAR(36) NOT NULL, 
+	clip_asset_id VARCHAR(36) NOT NULL, 
+	panel_session_id VARCHAR(36), 
+	original_clip_path VARCHAR(500) NOT NULL, 
+	quarantine_clip_path VARCHAR(500) NOT NULL, 
+	original_caption_path VARCHAR(500), 
+	quarantine_caption_path VARCHAR(500), 
+	file_size_bytes INTEGER NOT NULL, 
+	sha256 VARCHAR(64), 
+	reason VARCHAR(500) NOT NULL, 
+	status VARCHAR(24) NOT NULL, 
+	quarantined_at DATETIME NOT NULL, 
+	delete_after_at DATETIME NOT NULL, 
+	restored_at DATETIME, 
+	purged_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT ck_quarantine_status CHECK (status IN ('quarantined','restored','purged')), 
+	CONSTRAINT ck_quarantine_size CHECK (file_size_bytes >= 0), 
+	FOREIGN KEY(workspace_id) REFERENCES workspaces (id), 
+	FOREIGN KEY(clip_asset_id) REFERENCES clip_assets (id), 
+	FOREIGN KEY(panel_session_id) REFERENCES panel_sessions (id)
+);
+
+CREATE INDEX ix_quarantined_clips_clip_asset_id ON quarantined_clips (clip_asset_id);
+
+CREATE INDEX ix_quarantined_clips_delete_after_at ON quarantined_clips (delete_after_at);
+
+CREATE INDEX ix_quarantined_clips_workspace_id ON quarantined_clips (workspace_id);
 
 CREATE TABLE autopilot_events (
 	id VARCHAR(36) NOT NULL, 

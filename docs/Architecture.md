@@ -13,7 +13,7 @@ FastAPI app/main.py registers routers, loopback CORS, startup schema checks and 
 
 ## Database
 
-[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0016. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
+[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0017. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
 
 | Revisions | Tables and responsibility |
 |---|---|
@@ -29,10 +29,11 @@ FastAPI app/main.py registers routers, loopback CORS, startup schema checks and 
 | 0014 | metric_snapshots stores verified post performance history (nullable counters, never fabricated). replenishment_runs audits idle-window refill evaluations and enqueues. cleanup_events records auditable retention plans and tombstones. lifecycle_settings adds automatic_cleanup (default true) and cleanup_frequency (daily). |
 | 0015 | destination_connections stores non-secret per-destination connection state, external account IDs, opaque credential refs, scopes and optional brand_handle. |
 | 0016 | worker_heartbeats tracks live worker status/latency/errors and operational_alerts stores workspace alerts with optional HTTPS webhook notifications. |
+| 0017 | panel_sessions and panel_votes store 5-judge platform test-crowd evaluations and human overrides; quarantined_clips tracks 30-day quarantined media in storage/quarantine/ with restore and tombstone purge. |
 
 ## HTTP surface
 
-[OpenAPI](openapi.json) lists all 85 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
+[OpenAPI](openapi.json) lists all 93 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
 
 | Group | Operations |
 |---|---|

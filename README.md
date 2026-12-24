@@ -43,7 +43,7 @@ The two original PDFs in docs/ stay local because the checkpoint materials inclu
 - **Accounts** records local destination preferences. **Schedule** accepts clips with durable internal handoffs and supports rescheduling, cancellation and checked manual downloads. Enter times in the browser's local zone. Limits use the destination zone. Review [provider gates](docs/Provider-gates.md) before sharing content.
 - **Discovery** searches the registry and previews authorized local refill candidates. **Analytics** reports internal operational counts. **Settings** shows a read-only inventory and stores source pins, retention preferences and the refill idle window. No external analytics, automatic replenishment or deletion runs from these views.
 
-Migration head is 0016. For existing installations, first back up the database and media and rehearse on a disposable copy. After upgrading, run `.venv/bin/python -m scripts.index_uploads` in backend/ to preview historical file indexing. The optional `--apply` flag adds registry rows for existing uploads without modifying media. Repeated runs skip indexed videos. The working database in this workspace has already been upgraded and indexed.
+Migration head is 0017. For existing installations, first back up the database and media and rehearse on a disposable copy. After upgrading, run `.venv/bin/python -m scripts.index_uploads` in backend/ to preview historical file indexing. The optional `--apply` flag adds registry rows for existing uploads without modifying media. Repeated runs skip indexed videos. The working database in this workspace has already been upgraded and indexed.
 
 ## Optional YouTube metadata search
 

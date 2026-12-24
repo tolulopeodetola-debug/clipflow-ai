@@ -12,6 +12,7 @@ from app.api.operator import owner
 from app.db.init_db import init_db
 from app.db.session import SessionLocal
 from app.services.autopilot_cycle_service import run_autopilot_cycle
+from app.services.quarantine_service import execute_quarantine_purge
 from app.services.replenishment_service import run_replenishment
 from app.services.retention_service import execute_cleanup
 from app.services.worker_health import emit_alert, record_heartbeat
@@ -85,25 +86,31 @@ def run_supervised_pass(
             record_heartbeat(db, "delivery", status="error", cycle_ms=int((monotonic() - t0) * 1000), error=msg)
             emit_alert(db, workspace, severity="critical", category="worker_delivery", message=msg)
 
-    # 3. Lifecycle (replenishment + retention) pass
+    # 3. Lifecycle (replenishment + retention + 30-day quarantine purge) pass
     t0 = monotonic()
     try:
         with factory.begin() as db:
             rf = run_replenishment(db, workspace, dry_run=not execute_refill)
             cl = execute_cleanup(db, workspace, dry_run=not execute_cleanup_flag)
-            items = int(rf["enqueued"]) + int(cl["deleted_count"])
+            qp = execute_quarantine_purge(db, workspace, dry_run=not execute_cleanup_flag)
+            items = int(rf["enqueued"]) + int(cl["deleted_count"]) + int(qp["purged_count"])
             record_heartbeat(
                 db,
                 "lifecycle",
                 status="healthy",
                 cycle_ms=int((monotonic() - t0) * 1000),
                 items_processed=items,
-                metadata={"refill_status": rf["run"]["status"], "cleanup_events": len(cl["events"])},
+                metadata={
+                    "refill_status": rf["run"]["status"],
+                    "cleanup_events": len(cl["events"]),
+                    "quarantine_purged": qp["purged_count"],
+                },
             )
         summary["lifecycle"] = {
             "status": "healthy",
             "refill_status": rf["run"]["status"],
             "deleted_count": cl["deleted_count"],
+            "quarantine_purged": qp["purged_count"],
         }
     except Exception as exc:
         msg = str(exc)[:400]

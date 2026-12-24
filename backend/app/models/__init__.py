@@ -60,5 +60,6 @@ from app.models.replenishment_run import ReplenishmentRun
 from app.models.cleanup_event import CleanupEvent
 from app.models.destination_connection import DestinationConnection
 from app.models.worker_health import WorkerHeartbeat, OperationalAlert
+from app.models.test_crowd import PanelSession, PanelVote, QuarantinedClip
 __all__ += ["MetricSnapshot", "ReplenishmentRun", "CleanupEvent", "DestinationConnection",
-            "WorkerHeartbeat", "OperationalAlert"]
+            "WorkerHeartbeat", "OperationalAlert", "PanelSession", "PanelVote", "QuarantinedClip"]

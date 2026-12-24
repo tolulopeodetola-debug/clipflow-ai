@@ -9,6 +9,7 @@ import json
 from app.api.operator import owner
 from app.db.init_db import init_db
 from app.db.session import SessionLocal
+from app.services.quarantine_service import execute_quarantine_purge
 from app.services.replenishment_service import run_replenishment
 from app.services.retention_service import execute_cleanup
 
@@ -35,7 +36,8 @@ def main():
             return
         refill_result = run_replenishment(db, workspace, dry_run=not args.execute_refill)
         cleanup_result = execute_cleanup(db, workspace, dry_run=not args.execute_cleanup)
-    print(json.dumps({"refill": refill_result, "cleanup": cleanup_result}, default=str))
+        quarantine_result = execute_quarantine_purge(db, workspace, dry_run=not args.execute_cleanup)
+    print(json.dumps({"refill": refill_result, "cleanup": cleanup_result, "quarantine_purge": quarantine_result}, default=str))
 
 
 if __name__ == "__main__":

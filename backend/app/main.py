@@ -139,3 +139,6 @@ app.include_router(operations_router)
 
 from app.api.lifecycle import router as lifecycle_router
 app.include_router(lifecycle_router)
+
+from app.api.test_crowd import router as test_crowd_router
+app.include_router(test_crowd_router)

@@ -68,7 +68,12 @@ type CredentialsStatus = {
   google_drive_enabled: boolean;
   meta_app_configured: boolean;
   meta_media_host_configured: boolean;
+  r2_s3_media_host_configured?: boolean;
   x_app_configured: boolean;
+  alert_webhook_configured?: boolean;
+  transcription_provider?: string;
+  framing_mode?: string;
+  audio_loudnorm_enabled?: boolean;
   tiktok_mode: string;
 };
 
@@ -162,8 +167,10 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
               ["YouTube Discovery API", creds.youtube_discovery_enabled],
               ["Google Drive Import", creds.google_drive_enabled],
               ["Meta App (IG/FB/Threads)", creds.meta_app_configured],
-              ["Meta Public Media URL", creds.meta_media_host_configured],
+              ["R2/S3 Media Staging", Boolean(creds.r2_s3_media_host_configured || creds.meta_media_host_configured)],
               ["X API App", creds.x_app_configured],
+              ["Alert Webhook", Boolean(creds.alert_webhook_configured)],
+              ["Audio Loudnorm (-14 LUFS)", Boolean(creds.audio_loudnorm_enabled)],
             ].map(([label, ok]) => (
               <div key={String(label)} className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2">
                 <span className="text-zinc-300">{String(label)}</span>
@@ -173,6 +180,9 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
               </div>
             ))}
           </div>
+          <p className="text-xs text-zinc-400">
+            Active defaults · Transcription: <span className="text-zinc-200">{creds.transcription_provider ?? "local"}</span> · Framing: <span className="text-zinc-200">{creds.framing_mode ?? "pad"}</span>
+          </p>
         </section>
       )}
 
@@ -352,6 +362,9 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
             <YouTubePreview key={p.updated_at} plan={p} />}
           {["TikTok", "X", "Threads"].includes(account.platform) && p.status === "planned" &&
             <PlatformPreflight key={p.updated_at} plan={p} platform={account.platform} />}
+          {["Instagram Reels", "Threads"].includes(account.platform) && p.status === "planned" && (
+            <StageMediaControl planId={p.id} configured={Boolean(creds?.r2_s3_media_host_configured)} />
+          )}
 
           {p.status === "planned" && account.platform !== "TikTok" && account.connected && (
             <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
@@ -569,6 +582,33 @@ function PlatformPreflight({ plan, platform }: { plan: Plan; platform: string })
       {check.data.notes.map(note => <p key={note} className="text-xs text-zinc-400">{note}</p>)}
     </div>}
   </div>;
+}
+
+function StageMediaControl({ planId, configured }: { planId: string; configured: boolean }) {
+  const stage = useMutation({
+    mutationFn: () =>
+      apiRequest<{ media_url: string; url_mode: string; bytes: number }>(`/distribution/plans/${planId}/stage-media`, {
+        method: "POST",
+      }),
+  });
+  return (
+    <div className="space-y-1.5 text-xs">
+      <button
+        disabled={stage.isPending || !configured}
+        onClick={() => stage.mutate()}
+        className="rounded-lg border border-zinc-700 px-3 py-1.5 text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
+        title={configured ? "Upload MP4 to configured R2/S3 bucket" : "Set CLIPFLOW_MEDIA_HOST_* env vars on backend"}
+      >
+        {stage.isPending ? "Staging MP4…" : configured ? "Stage HTTPS URL (R2/S3)" : "R2/S3 staging not configured"}
+      </button>
+      {stage.error && <p role="alert" className="text-red-300">{stage.error.message}</p>}
+      {stage.data && (
+        <p role="status" className="break-all text-emerald-300">
+          Staged ({formatStatus(stage.data.url_mode)}): {stage.data.media_url}
+        </p>
+      )}
+    </div>
+  );
 }
 
 function DeliveryTimeline({ planId }: { planId: string }) {

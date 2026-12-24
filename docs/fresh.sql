@@ -30,6 +30,8 @@ CREATE INDEX ix_metric_snapshots_clip_asset_id ON metric_snapshots (clip_asset_i
 CREATE INDEX ix_metric_snapshots_destination_id ON metric_snapshots (destination_id);
 CREATE INDEX ix_metric_snapshots_plan_id ON metric_snapshots (plan_id);
 CREATE INDEX ix_metric_snapshots_workspace_id ON metric_snapshots (workspace_id);
+CREATE INDEX ix_operational_alerts_created_at ON operational_alerts (created_at);
+CREATE INDEX ix_operational_alerts_workspace_id ON operational_alerts (workspace_id);
 CREATE INDEX ix_processing_jobs_created_at ON processing_jobs (created_at);
 CREATE INDEX ix_processing_jobs_status ON processing_jobs (status);
 CREATE INDEX ix_processing_jobs_video_id ON processing_jobs (video_id);
@@ -65,12 +67,12 @@ CREATE TABLE "autopilot_events" (
 	state_version INTEGER NOT NULL, 
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	CONSTRAINT ck_autopilot_event_previous_state CHECK (previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review', 'held', 'rejected', 'approved', 'handoff_pending', 'queued')), 
-	CONSTRAINT ck_autopilot_event_new_state CHECK (new_state IN ('awaiting_eligibility', 'blocked', 'pending_review', 'held', 'rejected', 'approved', 'handoff_pending', 'queued')), 
-	CONSTRAINT uq_autopilot_event_lifecycle_version UNIQUE (clip_autopilot_id, state_version), 
-	CONSTRAINT ck_autopilot_event_state_version CHECK (state_version >= 2), 
-	CONSTRAINT ck_autopilot_event_actor CHECK (actor IN ('human', 'automation', 'system')), 
 	CONSTRAINT ck_autopilot_event_state_changed CHECK (previous_state != new_state), 
+	CONSTRAINT ck_autopilot_event_previous_state CHECK (previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review', 'held', 'rejected', 'approved', 'handoff_pending', 'queued')), 
+	CONSTRAINT ck_autopilot_event_actor CHECK (actor IN ('human', 'automation', 'system')), 
+	CONSTRAINT ck_autopilot_event_state_version CHECK (state_version >= 2), 
+	CONSTRAINT uq_autopilot_event_lifecycle_version UNIQUE (clip_autopilot_id, state_version), 
+	CONSTRAINT ck_autopilot_event_new_state CHECK (new_state IN ('awaiting_eligibility', 'blocked', 'pending_review', 'held', 'rejected', 'approved', 'handoff_pending', 'queued')), 
 	CONSTRAINT ck_autopilot_event_event CHECK (event IN ('eligibility_passed', 'eligibility_failed', 'reevaluate', 'human_hold', 'human_release', 'human_release_approved', 'human_reject', 'human_reopen', 'human_approve', 'automatic_approve', 'request_handoff', 'handoff_completed', 'handoff_cancelled')), 
 	CONSTRAINT ck_autopilot_event_transition CHECK ((event = 'eligibility_passed' AND actor = 'system' AND previous_state IN ('awaiting_eligibility', 'blocked') AND new_state = 'pending_review') OR (event = 'eligibility_failed' AND actor = 'system' AND previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review') AND new_state = 'blocked') OR (event = 'reevaluate' AND actor = 'system' AND previous_state IN ('blocked') AND new_state = 'awaiting_eligibility') OR (event = 'human_hold' AND actor = 'human' AND previous_state IN ('approved', 'awaiting_eligibility', 'blocked', 'handoff_pending', 'pending_review') AND new_state = 'held') OR (event = 'human_release' AND actor = 'human' AND previous_state IN ('held') AND new_state = 'awaiting_eligibility') OR (event = 'human_reject' AND actor = 'human' AND previous_state IN ('awaiting_eligibility', 'blocked', 'held', 'pending_review') AND new_state = 'rejected') OR (event = 'human_reopen' AND actor = 'human' AND previous_state IN ('approved', 'handoff_pending', 'rejected') AND new_state = 'awaiting_eligibility') OR (event = 'human_approve' AND actor = 'human' AND previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review') AND new_state = 'approved') OR (event = 'automatic_approve' AND actor = 'automation' AND previous_state IN ('pending_review') AND new_state = 'approved') OR (event = 'request_handoff' AND actor = 'system' AND previous_state IN ('approved') AND new_state = 'handoff_pending') OR (event = 'handoff_completed' AND actor = 'system' AND previous_state IN ('handoff_pending', 'queued') AND new_state = 'queued') OR (event = 'handoff_cancelled' AND actor = 'system' AND previous_state IN ('handoff_pending') AND new_state = 'approved') OR (event = 'human_release_approved' AND actor = 'human' AND previous_state IN ('held') AND new_state = 'approved')), 
 	FOREIGN KEY(clip_autopilot_id) REFERENCES clip_autopilots (id) ON DELETE CASCADE
@@ -395,6 +397,18 @@ CREATE TABLE metric_snapshots (
 	FOREIGN KEY(destination_id) REFERENCES destinations (id), 
 	FOREIGN KEY(clip_asset_id) REFERENCES clip_assets (id)
 );
+CREATE TABLE operational_alerts (
+	id VARCHAR(36) NOT NULL, 
+	workspace_id VARCHAR(36) NOT NULL, 
+	severity VARCHAR(16) DEFAULT 'warning' NOT NULL, 
+	category VARCHAR(64) NOT NULL, 
+	message VARCHAR(500) NOT NULL, 
+	acknowledged_at DATETIME, 
+	created_at DATETIME NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT ck_operational_alert_severity CHECK (severity IN ('info','warning','critical')), 
+	FOREIGN KEY(workspace_id) REFERENCES workspaces (id)
+);
 CREATE TABLE processing_jobs (
 	id VARCHAR(36) NOT NULL, 
 	video_id VARCHAR(36) NOT NULL, 
@@ -555,6 +569,19 @@ CREATE TABLE videos (
 	PRIMARY KEY (id), 
 	FOREIGN KEY(workspace_id) REFERENCES workspaces (id) ON DELETE CASCADE, 
 	UNIQUE (stored_filename)
+);
+CREATE TABLE worker_heartbeats (
+	worker_name VARCHAR(32) NOT NULL, 
+	status VARCHAR(20) DEFAULT 'healthy' NOT NULL, 
+	pid INTEGER, 
+	last_seen_at DATETIME NOT NULL, 
+	last_cycle_ms INTEGER DEFAULT '0' NOT NULL, 
+	items_processed INTEGER DEFAULT '0' NOT NULL, 
+	last_error VARCHAR(500), 
+	metadata_json JSON NOT NULL, 
+	PRIMARY KEY (worker_name), 
+	CONSTRAINT ck_worker_heartbeat_name CHECK (worker_name IN ('processing','autopilot','delivery','lifecycle','supervisor')), 
+	CONSTRAINT ck_worker_heartbeat_status CHECK (status IN ('healthy','degraded','error','stopped'))
 );
 CREATE TABLE workspaces (
 	id VARCHAR(36) NOT NULL, 

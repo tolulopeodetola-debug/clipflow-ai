@@ -109,7 +109,7 @@ class ProviderCapabilitiesAndPreflightTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200, res.text)
         data = res.json()
         self.assertEqual(data["status"], "ok")
-        self.assertEqual(data["schema_revision"], "0015")
+        self.assertEqual(data["schema_revision"], "0016")
         self.assertFalse(data["autopilot_enabled"])
         self.assertFalse(data["deletion_enabled"])
         self.assertFalse(data["publishing_authorized"])

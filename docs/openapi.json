@@ -62,6 +62,58 @@
         "title": "Cancel",
         "type": "object"
       },
+      "CaptionLineEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "minimum": 0.0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "text": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "text"
+        ],
+        "title": "CaptionLineEdit",
+        "type": "object"
+      },
+      "CaptionRerenderRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "edits": {
+            "items": {
+              "$ref": "#/components/schemas/CaptionLineEdit"
+            },
+            "maxItems": 500,
+            "title": "Edits",
+            "type": "array"
+          },
+          "framing_mode": {
+            "default": "pad",
+            "enum": [
+              "pad",
+              "blur_fill",
+              "smart_crop"
+            ],
+            "title": "Framing Mode",
+            "type": "string"
+          },
+          "normalize_audio": {
+            "default": false,
+            "title": "Normalize Audio",
+            "type": "boolean"
+          }
+        },
+        "title": "CaptionRerenderRequest",
+        "type": "object"
+      },
       "ClipMetadataRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1483,6 +1535,94 @@
         ]
       }
     },
+    "/api/v1/clips/{clip_id}/captions": {
+      "get": {
+        "operationId": "read_clip_captions_api_v1_clips__clip_id__captions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "clip_id",
+            "required": true,
+            "schema": {
+              "title": "Clip Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Clip Captions",
+        "tags": [
+          "Clip Metadata"
+        ]
+      },
+      "put": {
+        "operationId": "edit_clip_captions_api_v1_clips__clip_id__captions_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "clip_id",
+            "required": true,
+            "schema": {
+              "title": "Clip Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptionRerenderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Clip Captions",
+        "tags": [
+          "Clip Metadata"
+        ]
+      }
+    },
     "/api/v1/clips/{clip_id}/download": {
       "get": {
         "operationId": "download_clip_api_v1_clips__clip_id__download_get",
@@ -2507,6 +2647,47 @@
         ]
       }
     },
+    "/api/v1/distribution/plans/{plan_id}/stage-media": {
+      "post": {
+        "operationId": "stage_plan_media_api_v1_distribution_plans__plan_id__stage_media_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stage Plan Media",
+        "tags": [
+          "Manual export planning"
+        ]
+      }
+    },
     "/api/v1/distribution/plans/{plan_id}/sync-metrics": {
       "post": {
         "operationId": "sync_plan_metrics_endpoint_api_v1_distribution_plans__plan_id__sync_metrics_post",
@@ -2834,6 +3015,88 @@
         ]
       }
     },
+    "/api/v1/operations/alerts": {
+      "get": {
+        "operationId": "operational_alerts_api_v1_operations_alerts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_acknowledged",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Acknowledged",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Operational Alerts",
+        "tags": [
+          "Workspace operations"
+        ]
+      }
+    },
+    "/api/v1/operations/alerts/{alert_id}/acknowledge": {
+      "post": {
+        "operationId": "ack_operational_alert_api_v1_operations_alerts__alert_id__acknowledge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "alert_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Alert Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ack Operational Alert",
+        "tags": [
+          "Workspace operations"
+        ]
+      }
+    },
     "/api/v1/operations/analytics": {
       "get": {
         "operationId": "analytics_api_v1_operations_analytics_get",
@@ -2848,6 +3111,25 @@
           }
         },
         "summary": "Analytics",
+        "tags": [
+          "Workspace operations"
+        ]
+      }
+    },
+    "/api/v1/operations/calibration": {
+      "get": {
+        "operationId": "scoring_calibration_api_v1_operations_calibration_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Scoring Calibration",
         "tags": [
           "Workspace operations"
         ]

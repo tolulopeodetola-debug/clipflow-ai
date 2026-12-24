@@ -128,6 +128,6 @@ class V1ReadinessDrillTests(unittest.TestCase):
         self.assertTrue(report["passed"], report)
         self.assertEqual(report["integrity_check"], ["ok"])
         self.assertEqual(report["foreign_key_violations"], 0)
-        self.assertEqual(report["alembic_revision"], "0015")
+        self.assertEqual(report["alembic_revision"], report["expected_revision"])
         self.assertEqual(report["storage_files_verified"], 1)
         self.assertEqual(report["storage_checksum_mismatches"], 0)

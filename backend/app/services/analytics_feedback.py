@@ -403,3 +403,84 @@ def historical_scoring_evidence(db, workspace: str, video: Video, now: datetime 
             "description": ". ".join(parts) + ".",
         })
     return tuple(records)
+
+
+def _pearson(xs: list[float], ys: list[float]) -> float | None:
+    if len(xs) < 3 or len(xs) != len(ys):
+        return None
+    mx, my = mean(xs), mean(ys)
+    num = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    dx = sum((x - mx) ** 2 for x in xs) ** 0.5
+    dy = sum((y - my) ** 2 for y in ys) ** 0.5
+    if dx == 0 or dy == 0:
+        return None
+    return round(num / (dx * dy), 3)
+
+
+def score_calibration(db, workspace: str) -> dict:
+    """Compare predicted final ClipScore overall_score vs verified post views & retention."""
+    from app.models import ClipScore
+
+    latest_rows = _latest_snapshots_per_plan(db, workspace)
+    pairs = []
+    for snap in latest_rows:
+        if snap.views is None and snap.retention_pct is None:
+            continue
+        score = db.scalar(
+            select(ClipScore)
+            .where(
+                ClipScore.clip_asset_id == snap.clip_asset_id,
+                ClipScore.scoring_stage == "final",
+                ClipScore.overall_score.is_not(None),
+            )
+            .order_by(ClipScore.created_at.desc())
+            .limit(1)
+        )
+        if score is None:
+            continue
+        pairs.append({
+            "clip_asset_id": snap.clip_asset_id,
+            "platform": snap.platform,
+            "predicted_score": float(score.overall_score),
+            "views": snap.views,
+            "retention_pct": snap.retention_pct,
+        })
+
+    if len(pairs) < 3:
+        return {
+            "status": "insufficient_data",
+            "sample_posts": len(pairs),
+            "minimum_required": 3,
+            "views_correlation": None,
+            "retention_correlation": None,
+            "tiers": [],
+            "note": "At least 3 verified posts with final scores and measured views/retention are needed to calibrate scoring weights.",
+        }
+
+    view_pairs = [(p["predicted_score"], float(p["views"])) for p in pairs if p["views"] is not None]
+    ret_pairs = [(p["predicted_score"], float(p["retention_pct"])) for p in pairs if p["retention_pct"] is not None]
+
+    tiers = []
+    for label, lo, hi in (("High (80–100)", 80.0, 101.0), ("Medium (60–79)", 60.0, 80.0), ("Low (<60)", 0.0, 60.0)):
+        bucket = [p for p in pairs if lo <= p["predicted_score"] < hi]
+        if not bucket:
+            continue
+        v_vals = [p["views"] for p in bucket if p["views"] is not None]
+        r_vals = [p["retention_pct"] for p in bucket if p["retention_pct"] is not None]
+        tiers.append({
+            "tier": label,
+            "posts": len(bucket),
+            "avg_predicted_score": round(mean(p["predicted_score"] for p in bucket), 1),
+            "avg_views": round(mean(v_vals), 1) if v_vals else None,
+            "avg_retention_pct": round(mean(r_vals), 2) if r_vals else None,
+        })
+
+    return {
+        "status": "calibrated",
+        "sample_posts": len(pairs),
+        "minimum_required": 3,
+        "views_correlation": _pearson([a for a, _ in view_pairs], [b for _, b in view_pairs]),
+        "retention_correlation": _pearson([a for a, _ in ret_pairs], [b for _, b in ret_pairs]),
+        "tiers": tiers,
+        "note": "Correlation between final predicted score and observed verified post performance.",
+    }

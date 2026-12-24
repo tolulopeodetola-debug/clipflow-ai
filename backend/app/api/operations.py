@@ -20,11 +20,13 @@ from app.services.analytics_feedback import (
     AnalyticsSnapshotError,
     list_snapshots,
     record_snapshot,
+    score_calibration,
     snapshot_summary,
 )
 from app.services.replenishment_service import evaluate_refill, recent_runs, run_replenishment
 from app.services.retention_preview import retention_preview
 from app.services.retention_service import cleanup_history, plan_cleanup
+from app.services.worker_health import acknowledge_alert, list_alerts, list_worker_health
 
 router = APIRouter(prefix="/api/v1/operations", tags=["Workspace operations"])
 
@@ -81,6 +83,8 @@ def operational_health(db: Session = Depends(get_db)):
             DestinationConnection.status == "connected",
         )
     ) or 0 if workspace else 0
+    workers = list_worker_health(db, now=now)
+    active_alerts = list_alerts(db, workspace, include_acknowledged=False, limit=10) if workspace else []
     return {
         "status": "ok",
         "as_of": now,
@@ -98,7 +102,40 @@ def operational_health(db: Session = Depends(get_db)):
         "cleanup_frequency": record.cleanup_frequency,
         "deletion_enabled": False,
         "publishing_authorized": False,
+        "workers": workers,
+        "active_alert_count": len(active_alerts),
+        "active_alerts": active_alerts,
     }
+
+
+@router.get("/alerts")
+def operational_alerts(include_acknowledged: bool = False, db: Session = Depends(get_db)):
+    workspace = owner(db)
+    return {
+        "alerts": list_alerts(db, workspace, include_acknowledged=include_acknowledged)
+        if workspace else []
+    }
+
+
+@router.post("/alerts/{alert_id}/acknowledge")
+def ack_operational_alert(alert_id: UUID, db: Session = Depends(get_db)):
+    db.execute(text("BEGIN IMMEDIATE"))
+    workspace = owner(db)
+    if not workspace:
+        raise HTTPException(404, "Workspace not found.")
+    updated = acknowledge_alert(db, workspace, str(alert_id))
+    if not updated:
+        raise HTTPException(404, "Alert not found.")
+    db.commit()
+    return updated
+
+
+@router.get("/calibration")
+def scoring_calibration(db: Session = Depends(get_db)):
+    workspace = owner(db)
+    if not workspace:
+        raise HTTPException(404, "Workspace not found.")
+    return score_calibration(db, workspace)
 
 
 @router.get("/analytics")

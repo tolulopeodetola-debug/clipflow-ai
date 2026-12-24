@@ -58,6 +58,22 @@ type Metrics = {
   duplicate_sources: number;
 };
 
+type Calibration = {
+  status: string;
+  sample_posts: number;
+  minimum_required: number;
+  views_correlation: number | null;
+  retention_correlation: number | null;
+  tiers: {
+    tier: string;
+    posts: number;
+    avg_predicted_score: number;
+    avg_views: number | null;
+    avg_retention_pct: number | null;
+  }[];
+  note: string;
+};
+
 const showMetric = (value: number | null | undefined, suffix = "") =>
   value === null || value === undefined ? "Unavailable" : `${value.toLocaleString()}${suffix}`;
 
@@ -66,6 +82,11 @@ export default function Analytics() {
     queryKey: ["metrics"],
     refetchInterval: 30000,
     queryFn: ({ signal }) => apiRequest<Metrics>("/operations/analytics", { signal }),
+  });
+  const calibration = useQuery({
+    queryKey: ["calibration"],
+    refetchInterval: 60000,
+    queryFn: ({ signal }) => apiRequest<Calibration>("/operations/calibration", { signal }),
   });
   if (error) return <p role="alert">{error.message} <button onClick={() => refetch()}>Retry</button></p>;
   if (!data) return <p>Loading workspace metrics…</p>;
@@ -172,6 +193,42 @@ export default function Analytics() {
         </div>
       )}
     </section>
+    {calibration.data && (
+      <section className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-semibold">Scoring calibration (predicted vs. verified reality)</h2>
+          <span className="text-xs text-zinc-400">
+            {calibration.data.sample_posts} verified scored post(s) · {formatStatus(calibration.data.status)}
+          </span>
+        </div>
+        {calibration.data.status === "calibrated" ? (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-lg bg-zinc-950 p-3 text-sm">
+                <p className="text-xs text-zinc-400">Score ↔ Views correlation (r)</p>
+                <p className="mt-1 text-lg font-semibold tabular-nums">{calibration.data.views_correlation ?? "Unavailable"}</p>
+              </div>
+              <div className="rounded-lg bg-zinc-950 p-3 text-sm">
+                <p className="text-xs text-zinc-400">Score ↔ Retention correlation (r)</p>
+                <p className="mt-1 text-lg font-semibold tabular-nums">{calibration.data.retention_correlation ?? "Unavailable"}</p>
+              </div>
+            </div>
+            <div className="divide-y divide-zinc-800 text-xs">
+              {calibration.data.tiers.map(t => (
+                <div key={t.tier} className="flex flex-wrap justify-between gap-2 py-2">
+                  <span className="text-zinc-200">{t.tier} · {t.posts} post(s) · avg score {t.avg_predicted_score}</span>
+                  <span className="tabular-nums text-zinc-400">
+                    Avg views {showMetric(t.avg_views)} · Avg retention {showMetric(t.avg_retention_pct, "%")}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="text-xs text-zinc-400">{calibration.data.note}</p>
+        )}
+      </section>
+    )}
     <section className="space-y-3 rounded-xl border border-zinc-800 p-5">
       <h2 className="font-semibold">Delivery status</h2>
       <p>Verified posts · {data.verified_posts ?? "Unavailable"}</p>

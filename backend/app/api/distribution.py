@@ -549,3 +549,35 @@ def sync_plan_metrics_endpoint(plan_id: UUID, db: Session = Depends(get_db)):
         raise HTTPException(409, str(exc)) from exc
     db.commit()
     return result
+
+
+@router.post("/plans/{plan_id}/stage-media")
+def stage_plan_media(plan_id: UUID, db: Session = Depends(get_db)):
+    from app.services.media_hosting import MediaHostingError, media_hosting_configured, stage_clip_media
+
+    if not media_hosting_configured():
+        raise HTTPException(
+            503,
+            "R2/S3 media hosting is not configured. Set CLIPFLOW_MEDIA_HOST_* variables on the backend.",
+        )
+    workspace = owner(db)
+    row = db.execute(
+        select(ExportPlan, Destination.platform)
+        .join(Destination)
+        .where(
+            ExportPlan.id == str(plan_id),
+            ExportPlan.status == "planned",
+            Destination.workspace_id == workspace,
+        )
+    ).first()
+    if not row:
+        raise HTTPException(404, "Active export plan unavailable.")
+    plan, _platform = row
+    handoff = db.get(PublishingHandoff, plan.handoff_id)
+    path = validate_handoff(
+        db, workspace, handoff, plan.planned_at.replace(tzinfo=timezone.utc)
+    )
+    try:
+        return stage_clip_media(path, f"clips/{handoff.clip_asset_id}.mp4")
+    except MediaHostingError as exc:
+        raise HTTPException(502, str(exc)) from exc

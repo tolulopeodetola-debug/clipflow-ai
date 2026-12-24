@@ -1,11 +1,19 @@
-from fastapi import APIRouter
+from typing import Literal
+from fastapi import APIRouter, Depends
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
 )
+from sqlalchemy.orm import Session
 
+from app.db.session import get_db
+from app.services.caption_editor_service import (
+    get_clip_captions,
+    update_captions_and_rerender,
+)
 from app.services.clip_metadata_service import (
     update_clip_metadata,
 )
@@ -53,3 +61,38 @@ def update_metadata(
         clip_id,
         updates,
     )
+
+
+class CaptionLineEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    index: int = Field(ge=0, strict=True)
+    text: str = Field(min_length=1, max_length=300)
+
+
+class CaptionRerenderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    edits: list[CaptionLineEdit] = Field(default_factory=list, max_length=500)
+    framing_mode: Literal["pad", "blur_fill", "smart_crop"] = "pad"
+    normalize_audio: StrictBool = False
+
+
+@router.get("/{clip_id}/captions")
+def read_clip_captions(clip_id: str, db: Session = Depends(get_db)):
+    return get_clip_captions(db, clip_id)
+
+
+@router.put("/{clip_id}/captions")
+def edit_clip_captions(
+    clip_id: str,
+    request: CaptionRerenderRequest,
+    db: Session = Depends(get_db),
+):
+    result = update_captions_and_rerender(
+        db,
+        clip_id,
+        edits=[item.model_dump() for item in request.edits],
+        framing_mode=request.framing_mode,
+        normalize_audio=request.normalize_audio,
+    )
+    db.commit()
+    return result

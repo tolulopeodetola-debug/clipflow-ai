@@ -95,6 +95,74 @@ def workspace_watermark(video_id):
     return brands.get(slug)
 
 
+def _validated_watermark(watermark):
+    if watermark is None:
+        return None
+    if (not isinstance(watermark, str) or not watermark.strip()
+            or not re.fullmatch(r"[A-Za-z0-9 @._-]{1,24}", watermark)):
+        raise ValueError("Invalid workspace watermark. Use 1–24 safe handle characters.")
+    return watermark
+
+
+def _watermark_filter(watermark):
+    valid = _validated_watermark(watermark)
+    if valid is None:
+        return None
+    return (
+        f"drawtext=text='{valid}':expansion=none:fontsize=22:"
+        "fontcolor=white@0.85:box=1:boxcolor=black@0.45:boxborderw=8:x=48:y=100"
+    )
+
+
+def detect_speaker_center_ratio(
+    source_path: Path,
+    start: float,
+    duration: float,
+    *,
+    samples: int = 5,
+) -> float | None:
+    """Sample frames in [start, start+duration] and return median face center X ratio in [0, 1]."""
+    try:
+        import cv2
+        from statistics import median
+    except Exception:
+        return None
+
+    cascade_path = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
+    if not cascade_path.is_file():
+        return None
+    detector = cv2.CascadeClassifier(str(cascade_path))
+    if detector.empty():
+        return None
+
+    cap = cv2.VideoCapture(str(source_path))
+    if not cap.isOpened():
+        return None
+
+    centers = []
+    try:
+        step = max(duration / max(samples, 1), 0.1)
+        for idx in range(samples):
+            ts = start + min(duration * 0.95, idx * step + step * 0.5)
+            cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
+            ok, frame = cap.read()
+            if not ok or frame is None or frame.shape[1] <= 0:
+                continue
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            faces = detector.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(40, 40))
+            if len(faces) == 0:
+                continue
+            # Prefer largest detected face in frame
+            x, _y, w, _h = max(faces, key=lambda rect: int(rect[2]) * int(rect[3]))
+            centers.append((float(x) + float(w) / 2.0) / float(frame.shape[1]))
+    finally:
+        cap.release()
+
+    if not centers:
+        return None
+    return max(0.0, min(1.0, float(median(centers))))
+
+
 def vertical_filter(caption_path, watermark=None):
     # Fit the display aspect ratio (including anamorphic sources) to even pixels.
     filters = [
@@ -103,22 +171,70 @@ def vertical_filter(caption_path, watermark=None):
         "setsar=1",
         "pad=720:1280:(ow-iw)/2:(oh-ih)/2:black",
     ]
-    if watermark is not None:
-        if (not isinstance(watermark, str) or not watermark.strip()
-                or not re.fullmatch(r"[A-Za-z0-9 @._-]{1,24}", watermark)):
-            raise ValueError("Invalid workspace watermark. Use 1–24 safe handle characters.")
-        filters.append(
-            f"drawtext=text='{watermark}':expansion=none:fontsize=22:"
-            "fontcolor=white@0.85:box=1:boxcolor=black@0.45:boxborderw=8:x=48:y=100"
-        )
+    wm = _watermark_filter(watermark)
+    if wm:
+        filters.append(wm)
     filters.extend([f"ass=filename='{escape_ass_filter_path(caption_path)}'", "format=yuv420p"])
     return ",".join(filters)
+
+
+def build_render_filter_args(
+    *,
+    source_path: Path,
+    start: float,
+    duration: float,
+    caption_path: Path,
+    watermark=None,
+    framing_mode: str = "pad",
+) -> list[str]:
+    """Build FFmpeg video filter args for pad, blur_fill, or smart_crop framing modes."""
+    mode = (framing_mode or "pad").strip().lower()
+    if mode not in {"pad", "blur_fill", "smart_crop"}:
+        raise ValueError(f"Unsupported framing mode: {framing_mode}")
+
+    wm = _watermark_filter(watermark)
+    ass = f"ass=filename='{escape_ass_filter_path(caption_path)}'"
+
+    if mode == "pad":
+        return ["-vf", vertical_filter(caption_path, watermark)]
+
+    if mode == "smart_crop":
+        center = detect_speaker_center_ratio(source_path, start, duration)
+        if center is not None:
+            # Crop 9:16 window centered on detected speaker face, then scale to 720x1280.
+            crop_expr = (
+                f"crop=w='min(iw,trunc(ih*9/16/2)*2)':h='min(ih,trunc(iw*16/9/2)*2)':"
+                f"x='max(0,min(iw-ow,trunc(iw*{center:.4f}-ow/2)))':"
+                "y='trunc((ih-oh)/2)'"
+            )
+            chain = [crop_expr, "scale=720:1280:flags=lanczos", "setsar=1"]
+            if wm:
+                chain.append(wm)
+            chain.extend([ass, "format=yuv420p"])
+            return ["-vf", ",".join(chain)]
+        # Fallback cleanly to blur_fill when no speaker face is detected.
+        mode = "blur_fill"
+
+    # blur_fill: zoomed Gaussian-blurred 720x1280 backdrop + crisp aspect-preserved foreground
+    overlay_tail = [wm, ass, "format=yuv420p"] if wm else [ass, "format=yuv420p"]
+    graph = (
+        "[0:v]split=2[bg][fg];"
+        "[bg]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,"
+        "boxblur=24:4,eq=brightness=-0.12[bgout];"
+        "[fg]scale=w='max(2,trunc(min(720,1280*dar)/2)*2)':"
+        "h='max(2,trunc(min(1280,720/dar)/2)*2)':flags=lanczos,setsar=1[fgout];"
+        "[bgout][fgout]overlay=(W-w)/2:(H-h)/2," + ",".join(overlay_tail) + "[vout]"
+    )
+    return ["-filter_complex", graph, "-map", "[vout]", "-map", "0:a?"]
 
 
 def render_clip(
     video_id: str,
     candidate_id: str,
     platform: str = "vertical",
+    *,
+    framing_mode: str | None = None,
+    normalize_audio: bool | None = None,
 ):
     try:
         video_id = str(uuid.UUID(video_id))
@@ -207,7 +323,20 @@ def render_clip(
     temporary_output_path.unlink(missing_ok=True)
 
     watermark = workspace_watermark(video_id)
-    video_filter = vertical_filter(caption_path, watermark)
+    effective_framing = (framing_mode or os.getenv("CLIPFLOW_FRAMING_MODE", "pad")).strip().lower()
+    effective_loudnorm = (
+        normalize_audio
+        if normalize_audio is not None
+        else os.getenv("CLIPFLOW_AUDIO_LOUDNORM", "0").strip() == "1"
+    )
+    filter_args = build_render_filter_args(
+        source_path=source_path,
+        start=start,
+        duration=duration,
+        caption_path=caption_path,
+        watermark=watermark,
+        framing_mode=effective_framing,
+    )
 
     command = [
         ffmpeg_binary,
@@ -215,15 +344,19 @@ def render_clip(
         "-ss", str(start),
         "-i", str(source_path),
         "-t", str(duration),
-        "-vf", video_filter,
+        *filter_args,
         "-c:v", "libx264",
         "-preset", "medium",
         "-crf", "20",
+    ]
+    if effective_loudnorm:
+        command.extend(["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"])
+    command.extend([
         "-c:a", "aac",
         "-b:a", "128k",
         "-movflags", "+faststart",
         str(temporary_output_path),
-    ]
+    ])
 
     try:
         result = subprocess.run(
@@ -272,6 +405,8 @@ def render_clip(
             "clip_path": str(output_path),
             "file_size_bytes": output_path.stat().st_size,
             "resolution": "720x1280",
+            "framing_mode": effective_framing,
+            "audio_normalized": effective_loudnorm,
             "watermark_applied": watermark is not None,
             "video_codec": "h264",
             "audio_codec": "aac",

@@ -1,3 +1,17 @@
+CREATE TABLE worker_heartbeats (
+	worker_name VARCHAR(32) NOT NULL, 
+	status VARCHAR(20) NOT NULL, 
+	pid INTEGER, 
+	last_seen_at DATETIME NOT NULL, 
+	last_cycle_ms INTEGER NOT NULL, 
+	items_processed INTEGER NOT NULL, 
+	last_error VARCHAR(500), 
+	metadata_json JSON NOT NULL, 
+	PRIMARY KEY (worker_name), 
+	CONSTRAINT ck_worker_heartbeat_name CHECK (worker_name IN ('processing','autopilot','delivery','lifecycle','supervisor')), 
+	CONSTRAINT ck_worker_heartbeat_status CHECK (status IN ('healthy','degraded','error','stopped'))
+);
+
 CREATE TABLE workspaces (
 	id VARCHAR(36) NOT NULL, 
 	name VARCHAR(200) NOT NULL, 
@@ -58,6 +72,23 @@ CREATE TABLE lifecycle_settings (
 	CONSTRAINT ck_lifecycle_days CHECK (original_days > 0 AND clip_days > 0 AND audio_days > 0), 
 	FOREIGN KEY(workspace_id) REFERENCES workspaces (id)
 );
+
+CREATE TABLE operational_alerts (
+	id VARCHAR(36) NOT NULL, 
+	workspace_id VARCHAR(36) NOT NULL, 
+	severity VARCHAR(16) NOT NULL, 
+	category VARCHAR(64) NOT NULL, 
+	message VARCHAR(500) NOT NULL, 
+	acknowledged_at DATETIME, 
+	created_at DATETIME NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT ck_operational_alert_severity CHECK (severity IN ('info','warning','critical')), 
+	FOREIGN KEY(workspace_id) REFERENCES workspaces (id)
+);
+
+CREATE INDEX ix_operational_alerts_created_at ON operational_alerts (created_at);
+
+CREATE INDEX ix_operational_alerts_workspace_id ON operational_alerts (workspace_id);
 
 CREATE TABLE scoring_policies (
 	id VARCHAR(36) NOT NULL, 

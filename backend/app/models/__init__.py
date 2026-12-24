@@ -59,4 +59,6 @@ from app.models.metric_snapshot import MetricSnapshot
 from app.models.replenishment_run import ReplenishmentRun
 from app.models.cleanup_event import CleanupEvent
 from app.models.destination_connection import DestinationConnection
-__all__ += ["MetricSnapshot", "ReplenishmentRun", "CleanupEvent", "DestinationConnection"]
+from app.models.worker_health import WorkerHeartbeat, OperationalAlert
+__all__ += ["MetricSnapshot", "ReplenishmentRun", "CleanupEvent", "DestinationConnection",
+            "WorkerHeartbeat", "OperationalAlert"]

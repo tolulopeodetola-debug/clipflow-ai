@@ -30,6 +30,8 @@ CREATE INDEX ix_metric_snapshots_clip_asset_id ON metric_snapshots (clip_asset_i
 CREATE INDEX ix_metric_snapshots_destination_id ON metric_snapshots (destination_id);
 CREATE INDEX ix_metric_snapshots_plan_id ON metric_snapshots (plan_id);
 CREATE INDEX ix_metric_snapshots_workspace_id ON metric_snapshots (workspace_id);
+CREATE INDEX ix_operational_alerts_created_at ON operational_alerts (created_at);
+CREATE INDEX ix_operational_alerts_workspace_id ON operational_alerts (workspace_id);
 CREATE INDEX ix_processing_jobs_created_at ON processing_jobs (created_at);
 CREATE INDEX ix_processing_jobs_status ON processing_jobs (status);
 CREATE INDEX ix_processing_jobs_video_id ON processing_jobs (video_id);
@@ -395,6 +397,18 @@ CREATE TABLE metric_snapshots (
 	FOREIGN KEY(destination_id) REFERENCES destinations (id), 
 	FOREIGN KEY(clip_asset_id) REFERENCES clip_assets (id)
 );
+CREATE TABLE operational_alerts (
+	id VARCHAR(36) NOT NULL, 
+	workspace_id VARCHAR(36) NOT NULL, 
+	severity VARCHAR(16) DEFAULT 'warning' NOT NULL, 
+	category VARCHAR(64) NOT NULL, 
+	message VARCHAR(500) NOT NULL, 
+	acknowledged_at DATETIME, 
+	created_at DATETIME NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT ck_operational_alert_severity CHECK (severity IN ('info','warning','critical')), 
+	FOREIGN KEY(workspace_id) REFERENCES workspaces (id)
+);
 CREATE TABLE processing_jobs (
 	id VARCHAR(36) NOT NULL, 
 	video_id VARCHAR(36) NOT NULL, 
@@ -555,6 +569,19 @@ CREATE TABLE videos (
 	PRIMARY KEY (id), 
 	FOREIGN KEY(workspace_id) REFERENCES workspaces (id) ON DELETE CASCADE, 
 	UNIQUE (stored_filename)
+);
+CREATE TABLE worker_heartbeats (
+	worker_name VARCHAR(32) NOT NULL, 
+	status VARCHAR(20) DEFAULT 'healthy' NOT NULL, 
+	pid INTEGER, 
+	last_seen_at DATETIME NOT NULL, 
+	last_cycle_ms INTEGER DEFAULT '0' NOT NULL, 
+	items_processed INTEGER DEFAULT '0' NOT NULL, 
+	last_error VARCHAR(500), 
+	metadata_json JSON NOT NULL, 
+	PRIMARY KEY (worker_name), 
+	CONSTRAINT ck_worker_heartbeat_name CHECK (worker_name IN ('processing','autopilot','delivery','lifecycle','supervisor')), 
+	CONSTRAINT ck_worker_heartbeat_status CHECK (status IN ('healthy','degraded','error','stopped'))
 );
 CREATE TABLE workspaces (
 	id VARCHAR(36) NOT NULL, 

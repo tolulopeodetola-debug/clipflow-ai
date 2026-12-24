@@ -73,9 +73,11 @@ def live_publishing_enabled() -> bool:
 
 def credentials_status() -> dict:
     """Report configuration presence only. Never returns or logs secret values."""
+    from app.services.media_hosting import media_hosting_configured
+
     yt_oauth = _env_present("CLIPFLOW_GOOGLE_CLIENT_ID") and _env_present("CLIPFLOW_GOOGLE_CLIENT_SECRET")
     meta_app = _env_present("CLIPFLOW_META_APP_ID") and _env_present("CLIPFLOW_META_APP_SECRET")
-    meta_media_host = _env_present("CLIPFLOW_META_MEDIA_BASE_URL")
+    meta_media_host = _env_present("CLIPFLOW_META_MEDIA_BASE_URL") or media_hosting_configured()
     x_app = _env_present("CLIPFLOW_X_CLIENT_ID") and _env_present("CLIPFLOW_X_CLIENT_SECRET")
     return {
         "live_publishing_enabled": live_publishing_enabled(),
@@ -90,7 +92,12 @@ def credentials_status() -> dict:
         ),
         "meta_app_configured": meta_app,
         "meta_media_host_configured": meta_media_host,
+        "r2_s3_media_host_configured": media_hosting_configured(),
         "x_app_configured": x_app,
+        "alert_webhook_configured": _env_present("CLIPFLOW_ALERT_WEBHOOK_URL"),
+        "transcription_provider": os.getenv("CLIPFLOW_TRANSCRIPTION_PROVIDER", "local").strip().lower() or "local",
+        "framing_mode": os.getenv("CLIPFLOW_FRAMING_MODE", "pad").strip().lower() or "pad",
+        "audio_loudnorm_enabled": os.getenv("CLIPFLOW_AUDIO_LOUDNORM", "0").strip() == "1",
         "tiktok_mode": "manual_export_only",
     }
 

@@ -1,6 +1,6 @@
 # ClipFlow AI — Comprehensive V1 Documentation & Operations Runbook
 
-> **Version:** V1.0 Implementation Baseline (Schema Revision `0015`, 80 OpenAPI paths, 25 application tables, 11 Next.js routes)
+> **Version:** V1.0 Production-Hardened Baseline (Schema Revision `0016`, 85 OpenAPI paths, 27 application tables, 11 Next.js routes)
 > **Updated:** 24 December 2026
 > **Scope:** Single-owner autonomous short-form video production and distribution workspace (`R01–R13`, `B00–B12`).
 
@@ -82,10 +82,11 @@ All workers default to safe dry-run / non-destructive operation unless explicit 
 | Autopilot | `.venv/bin/python -m app.workers.autopilot_worker --once` | `.venv/bin/python -m app.workers.autopilot_worker --once --execute` |
 | Delivery | `.venv/bin/python -m app.workers.delivery_worker --once` | `CLIPFLOW_LIVE_PUBLISHING_ENABLED=1 .venv/bin/python -m app.workers.delivery_worker --once --execute` |
 | Lifecycle (Refill + Cleanup) | `.venv/bin/python -m app.workers.lifecycle_worker --once` | `.venv/bin/python -m app.workers.lifecycle_worker --once --execute-refill --execute-cleanup` |
+| **Unified Supervisor (Recommended)** | `.venv/bin/python -m app.workers.supervisor --once` | `.venv/bin/python -m app.workers.supervisor --interval 60 --execute-autopilot` |
 
 ---
 
-## 4. Database Schema (Alembic Revision `0015` · 25 Application Tables)
+## 4. Database Schema (Alembic Revision `0016` · 27 Application Tables)
 
 | Revision | Tables | Responsibility |
 |---|---|---|
@@ -100,6 +101,7 @@ All workers default to safe dry-run / non-destructive operation unless explicit 
 | `0013` | `delivery_events` | Append-only delivery receipt journal per export plan (`submitting`, `accepted`, `verified`, etc.) |
 | `0014` | `metric_snapshots`, `replenishment_runs`, `cleanup_events` (+ `lifecycle_settings.automatic_cleanup`, `cleanup_frequency`) | Verified post performance snapshots, idle refill audit log, and retention cleanup tombstones |
 | `0015` | `destination_connections` | Non-secret provider connection state, external account IDs, Keychain refs, scopes, and brand handles |
+| `0016` | `worker_heartbeats`, `operational_alerts` | Live per-worker heartbeat monitoring (`processing`, `autopilot`, `delivery`, `lifecycle`, `supervisor`) and operator alert history with optional HTTPS webhook notifications |
 
 Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `docs/orm.sql`.
 
@@ -123,28 +125,29 @@ Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `do
 
 ---
 
-## 6. REST API Surface (80 Paths)
+## 6. REST API Surface (85 Paths)
 
 Full machine-readable contract: `docs/openapi.json`.
 
-- **Health & Operations (`/health`, `/api/v1/operations/*`)**
-  - `GET /health`, `GET /api/v1/operations/health`
-  - `GET /api/v1/operations/analytics`, `GET/POST /api/v1/operations/metrics/snapshots`
+- **Health, Workers, Alerts & Calibration (`/health`, `/api/v1/operations/*`)**
+  - `GET /health`, `GET /api/v1/operations/health` (includes live worker heartbeats & active alerts)
+  - `GET /api/v1/operations/alerts`, `POST /api/v1/operations/alerts/{id}/acknowledge`
+  - `GET /api/v1/operations/analytics`, `GET/POST /api/v1/operations/metrics/snapshots`, `GET /api/v1/operations/calibration`
   - `GET /api/v1/operations/inventory`, `PUT /api/v1/operations/settings`, `POST /api/v1/operations/activity`, `PUT /api/v1/operations/videos/{video_id}/pin`
   - `POST /api/v1/operations/cleanup/plan`, `GET /api/v1/operations/cleanup/history`
   - `GET /api/v1/operations/refill`, `POST /api/v1/operations/refill/run`
 - **Videos, Sources & Discovery (`/api/v1/videos/*`, `/api/v1/sources/*`)**
-  - Upload, list, stream, process (`POST /api/v1/videos/{id}/process`)
+  - Upload, list, stream, process (`POST /api/v1/videos/{id}/process`) — supports local `faster-whisper` or `CLIPFLOW_TRANSCRIPTION_PROVIDER=openai`
   - Registry, bulk URL/Excel import, link local upload, similarity check, opt-in Drive import, opt-in YouTube search, dated observations (`GET/POST/PUT withdraw`), `GET /api/v1/sources/niche-ranking`
-- **Jobs, Clips, Reviews & Metadata (`/api/v1/jobs/*`, `/api/v1/clips/*`)**
-  - Job listing/status/retry/result; clip search/filter/stats/scoring/preview/download/readiness; approve/reject/reopen/history; metadata PATCH
+- **Jobs, Clips, Captions, Reviews & Metadata (`/api/v1/jobs/*`, `/api/v1/clips/*`)**
+  - Job listing/status/retry/result; clip search/filter/stats/scoring/preview/download/readiness; approve/reject/reopen/history; metadata PATCH; **editable captions & framing/loudnorm re-render** (`GET/PUT /api/v1/clips/{id}/captions` supporting `blur_fill`, `smart_crop`, `pad`, and `-14 LUFS loudnorm`)
 - **Autopilot & Rights (`/api/v1/operator/*`)**
   - Dashboard, paused-first policy toggle, review window editor, hold/release intervention, per-clip dry-run, source rights verify/append/revoke
-- **Accounts, Scheduling & Guarded Delivery (`/api/v1/distribution/*`)**
+- **Accounts, Scheduling, Media Staging & Guarded Delivery (`/api/v1/distribution/*`)**
   - `GET /api/v1/distribution`, `GET /api/v1/distribution/capabilities`, `GET /api/v1/distribution/credentials-status`
   - `POST /api/v1/distribution/destinations`, `PUT .../brand`, `POST .../connect`, `POST .../disconnect`, `GET .../recommended-slots`
   - `POST /api/v1/distribution/plans/preview`, `PUT /api/v1/distribution/plans`, `POST .../cancel`, `GET .../download`
-  - `POST .../preflight`, `POST .../youtube-preview`, `POST .../reels-preview`
+  - `POST .../preflight`, `POST .../youtube-preview`, `POST .../reels-preview`, `POST .../stage-media` (S3/Cloudflare R2 SigV4 HTTPS staging)
   - `GET .../events`, `POST .../publish`, `POST .../reconcile`, `POST .../sync-metrics`
 
 ---

@@ -1,4 +1,5 @@
 import json
+import os
 import uuid
 from pathlib import Path
 
@@ -30,6 +31,56 @@ def get_model():
     return _model
 
 
+def _transcribe_with_openai(audio_path: Path, language: str | None):
+    """Optional API transcription path (CLIPFLOW_TRANSCRIPTION_PROVIDER=openai)."""
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="OPENAI_API_KEY is required when CLIPFLOW_TRANSCRIPTION_PROVIDER=openai.",
+        )
+    from openai import OpenAI
+
+    model_name = os.getenv("CLIPFLOW_OPENAI_TRANSCRIPTION_MODEL", "whisper-1").strip() or "whisper-1"
+    client = OpenAI(api_key=api_key)
+    with audio_path.open("rb") as fh:
+        kwargs = {
+            "model": model_name,
+            "file": fh,
+            "response_format": "verbose_json",
+            "timestamp_granularities": ["word", "segment"],
+        }
+        if language:
+            kwargs["language"] = language
+        response = client.audio.transcriptions.create(**kwargs)
+
+    raw_words = getattr(response, "words", None) or []
+    raw_segments = getattr(response, "segments", None) or []
+    all_words = []
+    for w in raw_words:
+        text = str(getattr(w, "word", "") if not isinstance(w, dict) else w.get("word", "")).strip()
+        start = float(getattr(w, "start", 0.0) if not isinstance(w, dict) else w.get("start", 0.0))
+        end = float(getattr(w, "end", start) if not isinstance(w, dict) else w.get("end", start))
+        if text:
+            all_words.append({"start": round(start, 3), "end": round(end, 3), "text": text})
+
+    transcript_segments = []
+    for seg in raw_segments:
+        s_start = float(getattr(seg, "start", 0.0) if not isinstance(seg, dict) else seg.get("start", 0.0))
+        s_end = float(getattr(seg, "end", s_start) if not isinstance(seg, dict) else seg.get("end", s_start))
+        s_text = str(getattr(seg, "text", "") if not isinstance(seg, dict) else seg.get("text", "")).strip()
+        seg_words = [w for w in all_words if s_start - 0.05 <= w["start"] <= s_end + 0.05]
+        transcript_segments.append({
+            "start": round(s_start, 3),
+            "end": round(s_end, 3),
+            "text": s_text,
+            "words": seg_words,
+        })
+
+    detected_lang = getattr(response, "language", None) or language or "unknown"
+    return transcript_segments, all_words, detected_lang, None
+
+
 def transcribe_audio(video_id: str, language: str | None = None):
     try:
         video_id = str(uuid.UUID(video_id))
@@ -58,39 +109,46 @@ def transcribe_audio(video_id: str, language: str | None = None):
 
         duration_seconds = audio_info.duration
 
-        model = get_model()
+        provider = os.getenv("CLIPFLOW_TRANSCRIPTION_PROVIDER", "local").strip().lower()
+        if provider == "openai":
+            transcript_segments, all_words, detected_language, lang_prob = _transcribe_with_openai(
+                audio_path, language
+            )
+            info = type("_Info", (), {"language": detected_language, "language_probability": lang_prob or 1.0})()
+        else:
+            model = get_model()
 
-        segments, info = model.transcribe(
-            str(audio_path),
-            language=language,
-            beam_size=5,
-            vad_filter=True,
-            condition_on_previous_text=True,
-            word_timestamps=True,
-        )
+            segments, info = model.transcribe(
+                str(audio_path),
+                language=language,
+                beam_size=5,
+                vad_filter=True,
+                condition_on_previous_text=True,
+                word_timestamps=True,
+            )
 
-        transcript_segments = []
-        all_words = []
+            transcript_segments = []
+            all_words = []
 
-        for segment in segments:
-            segment_words = []
+            for segment in segments:
+                segment_words = []
 
-            for word in segment.words or []:
-                word_data = {
-                    "start": round(word.start, 3),
-                    "end": round(word.end, 3),
-                    "text": word.word.strip(),
-                }
+                for word in segment.words or []:
+                    word_data = {
+                        "start": round(word.start, 3),
+                        "end": round(word.end, 3),
+                        "text": word.word.strip(),
+                    }
 
-                segment_words.append(word_data)
-                all_words.append(word_data)
+                    segment_words.append(word_data)
+                    all_words.append(word_data)
 
-            transcript_segments.append({
-                "start": round(segment.start, 3),
-                "end": round(segment.end, 3),
-                "text": segment.text.strip(),
-                "words": segment_words,
-            })
+                transcript_segments.append({
+                    "start": round(segment.start, 3),
+                    "end": round(segment.end, 3),
+                    "text": segment.text.strip(),
+                    "words": segment_words,
+                })
 
         if not transcript_segments:
             raise HTTPException(

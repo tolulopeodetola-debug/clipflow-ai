@@ -13,6 +13,8 @@ import {
   Play,
 } from "lucide-react";
 
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/api/client";
 import {
   useClipStats,
   useVideos,
@@ -31,6 +33,33 @@ export function Overview() {
   const videos = useVideos();
   const jobs = useJobs();
   const recent = useRecentClips();
+  const queryClient = useQueryClient();
+  const opsHealth = useQuery({
+    queryKey: ["ops-health"],
+    queryFn: ({ signal }) =>
+      apiRequest<{
+        workers?: {
+          worker_name: string;
+          status: string;
+          last_seen_at: string | null;
+          items_processed: number;
+          last_error: string | null;
+        }[];
+        active_alerts?: {
+          id: string;
+          severity: string;
+          category: string;
+          message: string;
+          created_at: string;
+        }[];
+      }>("/operations/health", { signal }),
+    refetchInterval: 30000,
+  });
+  const ackAlert = useMutation({
+    mutationFn: (id: string) =>
+      apiRequest(`/operations/alerts/${id}/acknowledge`, { method: "POST" }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["ops-health"] }),
+  });
 
   const queries = [stats, videos, jobs, recent];
 
@@ -361,6 +390,66 @@ export function Overview() {
         </div>
 
       </div>
+
+      {opsHealth.data && (
+        <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-semibold">Worker heartbeats & operational alerts</h2>
+              <p className="mt-1 text-xs text-zinc-500">
+                Run `python -m app.workers.supervisor` for unified supervised execution
+              </p>
+            </div>
+            <span className="text-xs text-zinc-400">
+              {opsHealth.data.active_alerts?.length ?? 0} active alert(s)
+            </span>
+          </div>
+          {opsHealth.data.workers && opsHealth.data.workers.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              {opsHealth.data.workers.map((w) => (
+                <div key={w.worker_name} className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium capitalize text-zinc-200">{w.worker_name}</span>
+                    <span className={`rounded px-1.5 py-0.5 text-[10px] ${
+                      w.status === "healthy"
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : w.status === "not_started"
+                          ? "bg-zinc-800 text-zinc-400"
+                          : "bg-amber-500/20 text-amber-300"
+                    }`}>
+                      {formatStatus(w.status)}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-zinc-500">
+                    {w.last_seen_at ? `Seen ${new Date(w.last_seen_at).toLocaleTimeString()}` : "Never started"}
+                  </p>
+                  {w.last_error && <p className="mt-1 truncate text-red-400" title={w.last_error}>{w.last_error}</p>}
+                </div>
+              ))}
+            </div>
+          )}
+          {opsHealth.data.active_alerts && opsHealth.data.active_alerts.length > 0 && (
+            <div className="space-y-2 pt-2">
+              {opsHealth.data.active_alerts.map((alert) => (
+                <div key={alert.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-800/50 bg-amber-950/20 px-4 py-2.5 text-xs">
+                  <div>
+                    <span className="font-semibold uppercase text-amber-300">{alert.severity}</span>
+                    <span className="mx-2 text-zinc-500">·</span>
+                    <span className="text-zinc-200">{alert.message}</span>
+                  </div>
+                  <button
+                    disabled={ackAlert.isPending}
+                    onClick={() => ackAlert.mutate(alert.id)}
+                    className="rounded border border-zinc-700 px-2.5 py-1 text-zinc-300 hover:bg-zinc-800"
+                  >
+                    Acknowledge
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="rounded-xl border border-zinc-800 bg-zinc-900">
 

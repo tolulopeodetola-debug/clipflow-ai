@@ -56,6 +56,7 @@ export function AppShell({
         autopilot_configured: boolean;
         schema_revision: string | null;
         pending_reviews: number;
+        active_alert_count?: number;
       }>("/operations/health", { signal }),
     refetchInterval: 30000,
     retry: false,
@@ -132,6 +133,11 @@ export function AppShell({
                 </span>
                 {opsHealth.data.schema_revision && (
                   <span className="text-zinc-500">· db {opsHealth.data.schema_revision}</span>
+                )}
+                {(opsHealth.data.active_alert_count ?? 0) > 0 && (
+                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                    {opsHealth.data.active_alert_count} alert(s)
+                  </span>
                 )}
               </Link>
             )}

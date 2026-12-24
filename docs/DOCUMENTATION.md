@@ -197,7 +197,7 @@ gh repo create clipflow-ai --private --source=. --remote=origin --push
 ## 9. Testing, Capacity & Backup/Restore Verification
 
 ```sh
-# Backend full isolated regression suite (1,925 tests)
+# Backend full isolated regression suite (1,930 tests)
 cd clipflow-ai/backend
 env -u OPENAI_API_KEY -u YOUTUBE_API_KEY -u CLIPFLOW_DRIVE_ACCESS_TOKEN \
   -u CLIPFLOW_GOOGLE_CLIENT_ID -u CLIPFLOW_GOOGLE_CLIENT_SECRET \

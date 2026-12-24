@@ -43,7 +43,7 @@ The two original PDFs in docs/ stay local because the checkpoint materials inclu
 - **Accounts** records local destination preferences. **Schedule** accepts clips with durable internal handoffs and supports rescheduling, cancellation and checked manual downloads. Enter times in the browser's local zone. Limits use the destination zone. Review [provider gates](docs/Provider-gates.md) before sharing content.
 - **Discovery** searches the registry and previews authorized local refill candidates. **Analytics** reports internal operational counts. **Settings** shows a read-only inventory and stores source pins, retention preferences and the refill idle window. No external analytics, automatic replenishment or deletion runs from these views.
 
-Migration head is 0015. For existing installations, first back up the database and media and rehearse on a disposable copy. After upgrading, run `.venv/bin/python -m scripts.index_uploads` in backend/ to preview historical file indexing. The optional `--apply` flag adds registry rows for existing uploads without modifying media. Repeated runs skip indexed videos. The working database in this workspace has already been upgraded and indexed.
+Migration head is 0016. For existing installations, first back up the database and media and rehearse on a disposable copy. After upgrading, run `.venv/bin/python -m scripts.index_uploads` in backend/ to preview historical file indexing. The optional `--apply` flag adds registry rows for existing uploads without modifying media. Repeated runs skip indexed videos. The working database in this workspace has already been upgraded and indexed.
 
 ## Optional YouTube metadata search
 
@@ -67,12 +67,13 @@ Accounts shows each YouTube destination ID. Schedule offers a local metadata che
 
 Schedule also checks planned files locally across all six V1 platforms (`POST /api/v1/distribution/plans/{plan_id}/preflight`, plus dedicated YouTube metadata and Meta Reels checks) and displays performance-based posting windows once verified metric snapshots exist.
 
-## Lifecycle, delivery workers and restore drill
+## Lifecycle, delivery workers, supervisor and restore drill
 
-- Run `.venv/bin/python -m app.workers.lifecycle_worker --once` in backend/ for a read-only dry-run pass of idle replenishment and daily retention planning. Explicit `--execute-refill` and `--execute-cleanup` flags are required before any job creation or verified expired file removal (tombstones are always recorded and canonical DB intelligence is preserved).
-- Run `.venv/bin/python -m app.workers.delivery_worker --once` in backend/ for a read-only dry-run pass of due scheduled plans and pending receipt reconciliations. Live submission requires both `--execute` and `CLIPFLOW_LIVE_PUBLISHING_ENABLED=1` alongside connected Keychain credentials.
+- Run `.venv/bin/python -m app.workers.supervisor --once` in backend/ for a single unified dry-run pass across autopilot, delivery and lifecycle workers with live heartbeat recording in `worker_heartbeats` and alert monitoring in `operational_alerts`.
+- Individual workers (`app.workers.lifecycle_worker`, `app.workers.delivery_worker`, `app.workers.autopilot_worker`, `app.workers.processing_worker`) also run standalone; all default to read-only dry-run mode unless explicit `--execute*` flags (and `CLIPFLOW_LIVE_PUBLISHING_ENABLED=1` for remote dispatch) are provided.
+- Framing & audio polish: `CLIPFLOW_FRAMING_MODE=pad|blur_fill|smart_crop` and `CLIPFLOW_AUDIO_LOUDNORM=0|1`, plus inline subtitle typo editing & re-render via `GET/PUT /api/v1/clips/{clip_id}/captions`.
 - Run `.venv/bin/python -m scripts.backup_restore_drill` to verify an isolated online SQLite backup and SHA-256 media parity.
-- See `backend/.env.example` for all optional provider credentials (OpenAI, YouTube OAuth, YouTube Discovery, Google Drive, Meta Graph/Threads, X). Secrets stay strictly server-side or in macOS Keychain.
+- See `backend/.env.example` for all optional provider credentials (OpenAI, Whisper API, YouTube OAuth/Discovery, Google Drive, Meta Graph/Threads, X, R2/S3 media staging and HTTPS alert webhook). Secrets stay strictly server-side or in macOS Keychain.
 
 ## Optional offline workload
 

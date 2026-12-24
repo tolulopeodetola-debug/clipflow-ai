@@ -29,5 +29,6 @@ backend/*audit*.txt
 backend/*inspection*.txt
 node_modules/
 .next/
+.vercel/
 *.tsbuildinfo
 docs/*.pdf

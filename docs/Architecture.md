@@ -1,0 +1,87 @@
+# Architecture and contracts · 2026-12-24
+
+## Runtime
+
+The Next.js 16 App Router and React 19 client use TanStack Query, fetch helpers in frontend/src/lib/api and clip-specific clients in components/clips. Tailwind, Base UI and Lucide supply presentation. package-lock.json pins the npm graph. src/config/app.ts defines browser endpoints. src/config/navigation.ts exposes all eleven V1 routes. External workflows and storage controls are limited as documented in README.md.
+
+FastAPI app/main.py registers routers, loopback CORS, startup schema checks and a legacy POST guard. SQLAlchemy sessions use SQLite with foreign keys enabled. DATABASE_URL defaults to backend/clipflow.db. Relative media paths point into backend/storage. Preserve files and rows together. The API health endpoint only reports process health.
+
+1. Upload persists source information. POST /api/v1/videos/{video_id}/process submits a job. processing_job_service handles retries and interruption recovery. processing_worker runs the pipeline separately.
+2. pipeline_service extracts audio, transcribes with faster-whisper small on CPU int8, selects moments, scores candidates, renders and checks clips, then scores rendered output. clip_renderer fits display aspect ratio inside a padded 720×1280 canvas before burning captions. Optional CLIPFLOW_WATERMARKS entries are selected by the owning workspace slug. Media tools include FFmpeg, ffprobe, SoundFile, OpenCV and Pillow. Moment detection and AI scoring can invoke OpenAI. Treat missing evidence as unknown. scoring_config and models/scoring_policy define dimensions, thresholds and weights.
+3. Job completion and clip persistence associate outputs with attempts. The library exposes previews, metadata, review and scoring. clip_delivery_service reports content readiness only. Its rights and platform flags explicitly say validation was skipped.
+4. autopilot_worker runs internal discovery and bounded cycles. Eligibility, deadline, hold, human decision, approval, retry and fairness services govern transitions. Automatic approval verifies commercial editing and redistribution rights and records the evidence ID. autopilot_readiness_service independently invokes verify_content_rights at transfer. The production worker scans approved lifecycle rows after a successful review cycle, skipping dispatch on retry persistence failure. A process-local cursor rotates through blocked rows. Restart begins from the first remaining approval. Dry runs evaluate readiness without queue writes. autopilot_handoff_service checks readiness and records a durable internal handoff. A human-only review policy can wake the worker for approved transfers. No external destination task or provider receipt follows. Internal discovery concerns existing records, separate from creator search.
+
+## Database
+
+[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0015. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
+
+| Revisions | Tables and responsibility |
+|---|---|
+| 0001 | workspaces scope videos and processing_jobs. candidates identify moments by job, attempt and source candidate. clip_assets retain media and quality state. review_decisions preserve history. |
+| 0002–0003 | scoring_policies and clip_scores store policy and evidence-bearing assessments with identity indexes. |
+| 0004–0006 | autopilot_policies configure review. clip_autopilots track lifecycle and version. autopilot_events constrain actor and transition with unique lifecycle version. autopilot_retries persist retry state. 0006 adds approved release. |
+| 0007–0008 | publishing_handoffs capture internal transfer. content_rights_evidence records source authorization evidence. |
+| 0009 | source_entries records upload hashes, normalized provider identities, method, batch, row, creator, niche, status, duplicate linkage and optional video association. |
+| 0010 | destinations stores local profiles and time-zone limits. export_plans enforces a single row per destination and handoff. Only planned and cancelled states exist. |
+| 0011 | lifecycle_settings holds a workspace preference version, idle interval, three retention periods and latest interaction time. source_protection holds one pin flag and change timestamp per video. |
+| 0012 | source_observations stores the report identifier, summary, observation and expiry dates, revision and withdrawal per video and evidence type. |
+| 0013 | delivery_events records an ordered receipt journal by plan. Each attempt stores a normalized state, timestamp, optional retry time and provider identifier. |
+| 0014 | metric_snapshots stores verified post performance history (nullable counters, never fabricated). replenishment_runs audits idle-window refill evaluations and enqueues. cleanup_events records auditable retention plans and tombstones. lifecycle_settings adds automatic_cleanup (default true) and cleanup_frequency (daily). |
+| 0015 | destination_connections stores non-secret per-destination connection state, external account IDs, opaque credential refs, scopes and optional brand_handle. |
+
+## HTTP surface
+
+[OpenAPI](openapi.json) lists all 80 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
+
+| Group | Operations |
+|---|---|
+| videos | Upload, list, stream source, list candidates, retrieve clip, submit processing |
+| jobs | List, inspect, retry, retrieve result and preview candidate output |
+| clips and candidates | Browse, stats, detail, scoring, preview, metadata, approve, reject, reopen, review history, readiness, publishing-ready list and download |
+
+The middleware returns 409 for direct POST extraction, transcription, moment detection, render and quality-check despite their presence in OpenAPI. Additional routers expose the following local functionality. Keep operator access local.
+
+| Prefix under /api/v1 | Operations |
+|---|---|
+| operator | Paginated autopilot state, guarded policy changes, hold and release, dry-run eligibility and handoff checks, source rights verification, append and revocation |
+| sources | Register normalized links, parse bounded spreadsheets, filter the registry, rank niches from verified metrics/trend notes and attach a local upload. Registration dates are filtered in UTC. The importer never fetches a pasted URL. An opt-in metadata endpoint queries fixed YouTube API hosts on explicit confirmation. Drive status and confirmed file acquisition use separate routes. Local similarity checks are read-only. |
+| distribution | Destination profiles, credential readiness status, six-platform capability matrix, Keychain-backed account connect/disconnect, brand handle bindings, manual calendar, universal six-platform local preflight, guarded live publish/reconcile/sync-metrics endpoints (behind `CLIPFLOW_LIVE_PUBLISHING_ENABLED=1`), delivery journal timelines and verified-snapshot slot recommendations. Planning rechecks handoff identity, media, policy and rights at current and planned times. SQLite immediate transactions serialize changes. An updated timestamp protects rescheduling and cancellation. Download repeats the checks. |
+| operations | Operational health summary, processing, QC, review, handoff and verified post metric snapshot reporting, recorded storage sizes, refill blockers, candidate preview and audited refill execution, dry-run retention planning and cleanup tombstones. Versioned preference updates, source protection and a body-free presence signal are separate writes. |
+
+## Recovery
+
+Stop writers before taking a coordinated SQLite backup and matching storage snapshot. Protect credentials separately. Run `.venv/bin/python -m scripts.backup_restore_drill` in backend/ to verify an isolated online SQLite backup, integrity and foreign-key checks, Alembic revision and SHA-256 checksums across media storage without modifying source files. Keep the prior copy until recovery is proven.
+
+## Production metrics
+
+In the trailing 24 hours Analytics counts reviewable renders passing technical quality checks and excluding rejected clips. New segments group by indexed upload SHA-256 and the exact candidate start and end. The earliest currently reviewable render determines whether that segment is new. Unindexed renders stay separate. Remuxes, overlapping intervals and changed encodings can still inflate the segment count. No unique-content or published-output target is inferred.
+
+Timing samples cover completed jobs finishing within the same rolling period. Median wait uses first attempts only. Median processing uses the latest recorded start and finish. Missing or inconsistent times are excluded. Missing medians and disconnected platform metrics remain null.
+
+### Source acquisition and comparison
+
+GET /api/v1/sources/drive reports configuration and the byte limit. POST /api/v1/sources/{entry_id}/drive requires a JSON boolean authorized set to true. A POSIX file lock serializes transfers per registration. After checksum and ffprobe validation, a SQLite immediate transaction rechecks workspace, identity and duplicate status, adds a video and upload digest and links the original reference. A hard link places verified bytes in uploads. Filesystem changes and SQLite commits are separate, so a process crash can leave an orphan. No worker or rights approval starts here.
+
+POST /api/v1/sources/{video_id}/similarity compares stored SHA-256 identities across the workspace and checks up to eight recent remaining files. Five grayscale samples produce 256-bit horizontal difference hashes cached in process by file metadata. Durations must agree within 3%. At least three informative pairs must match within 32 bits, with at most one mismatch. The response includes matches, compared and unchecked counts. This heuristic can miss edits or flag common imagery. It supplies no clip-level scoring evidence.
+
+### Prior clip evidence
+
+At each scoring stage, pipeline_scoring_service reads completed jobs in the source workspace. It considers the current attempt of each completed job and only clips that passed quality checks, including passes with warnings. The video must have the same ID or an identical registered upload SHA-256. An exact start and end match contributes one duplicate_analysis record referencing a prior clip ID. The ID is chosen deterministically so multiple renders do not multiply evidence. This describes processed footage only. It cannot establish publication, output equivalence or permission. No match supplies no uniqueness evidence. Source-level visual hints stay outside scoring.
+
+### Operator evidence and protection checks
+
+GET and POST /api/v1/sources/{video_id}/observations read the latest revisions and record confirmed reports. PUT /api/v1/sources/{video_id}/observations/{observation_id}/withdraw invalidates a current record. SQLite immediate transactions serialize version checks. Withdrawal advances the version. Superseded observations never become active again. UTC timestamps are required for comparison. The browser converts local times to UTC.
+
+Each scoring stage reads fresh observations for the workspace video. Only the summary and observation date enter the model evidence description. Scoring artifacts and clip_scores.evidence retain observation references. Autopilot checks those references against the latest valid rows. Export checks also cover the planned instant. Operator confirmation does not prove provider identity, performance, rights or delivery. Missing metrics remain unknown.
+
+PUT /api/v1/operator/policy/review requires the current paused policy timestamp. The existing policy validator enforces ordered review windows up to 180 minutes. The endpoint leaves mandatory safety controls intact. POST /api/v1/distribution/plans/preview runs the same checks as a write without reserving a slot. The write repeats checks inside an immediate transaction. GET /api/v1/operations/inventory groups protection reasons by source. Its dates describe original retention thresholds only. All files remain protected.
+
+### Delivery journal
+
+delivery_adapter exposes submit and lookup through an internal protocol. delivery_journal serializes claims with SQLite immediate transactions and rejects stale receipt events. The request identity is the existing unique destination and handoff plan. The provider call runs outside the claim transaction. Recovery uses lookup only. The workspace analytics query counts the most recent event per plan and keeps unavailable publication evidence null. See [provider gates](Provider-gates.md) for operating limits. This code has no live provider wiring.
+
+### YouTube account and delivery boundary
+
+POST /api/v1/distribution/plans/{plan_id}/youtube-preview validates an existing plan, returns a media fingerprint and previews title, description, privacy, audience and synthetic-media declarations. It performs no OAuth, remote call or journal write. The internal adapter compares the plan revision and approved media again before claiming. The account CLI matches the default workspace, destination, channel ID and handle. Refresh grants and resumable session locations belong in macOS Keychain. Receipt recovery has no media submission capability. Only a processed, public video under the expected channel can become a verified public post. See [provider gates](Provider-gates.md).
+
+POST /api/v1/distribution/plans/{plan_id}/reels-preview selects the active workspace plan, revalidates the handoff and runs a bounded local ffprobe inspection. Instagram and Facebook checks use separate profiles. The API returns diagnostic flags without media paths or provider credentials. See [provider gates](Provider-gates.md).

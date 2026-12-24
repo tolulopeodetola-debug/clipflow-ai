@@ -1,36 +1,83 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ClipFlow AI
 
-## Getting Started
+Single-owner production workspace for authorized short-form video. [Comprehensive documentation & runbook](docs/DOCUMENTATION.md) · [V1 audit, roadmap and handoff](docs/V1.md) · [Architecture and contracts](docs/Architecture.md) · [Provider gates](docs/Provider-gates.md) · [Agent instructions](AGENTS.md)
 
-First, run the development server:
+## Local setup
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+Use [observed versions](docs/runtime-versions.txt). Install FFmpeg with libass, libx264 and drawtext, plus ffprobe on PATH. The vertical caption profile uses Verdana Bold at its macOS system path. In a **new disposable checkout** with no inherited database or API credentials, from backend/ run
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m alembic upgrade head
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The pinned environment passed pip check. Installation into a fresh virtual environment remains unverified. Never apply these migration instructions to an existing database without backup and rehearsal. Export DATABASE_URL before process startup if overriding the default. See backend/.env.example. Check /health and /docs. Keep this unauthenticated development API local.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+In frontend/ run `npm ci` then `npm run dev`. Defaults target loopback ports 3000 and 8000. See frontend/.env.example. Public browser variables must never contain secrets.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Processing is separate. After authorizing model downloads and any API spend, run `.venv/bin/python -m app.workers.processing_worker` in backend/ against an isolated queue. First transcription can fetch Whisper small. Leave automation and live providers disabled during baseline checks.
 
-## Learn More
+## Workspace branding
 
-To learn more about Next.js, take a look at the following resources:
+Export `CLIPFLOW_WATERMARKS='{"default":"@YourHandle"}'` in the processing worker environment to opt in. Keys are workspace slugs. Omitted workspaces render without a mark. Handles accept 1–24 ASCII letters, digits, spaces and @ . _ - characters. Invalid configured text fails the render. A padded 720×1280 frame preserves the complete source and the caption layout. Branding affects future renders only.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Regression checks
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+In a disposable backend copy with external credentials unset run `.venv/bin/python -m unittest discover -s tests -q`. Tests build local Alembic databases and synthetic assets. No private database, model download or existing storage is required. Expected failure-injection traces can appear in a passing run. Check the process exit code and final summary.
 
-## Deploy on Vercel
+In frontend/ use Node 26 as recorded in docs/runtime-versions.txt. Run `npm test`, `npm run lint`, `node_modules/.bin/tsc --noEmit --incremental false` and `npm run build`. The default production build uses Webpack. `npm run build:turbo` retains the Turbopack path for hosts that permit worker port binding. Node tests cover download policy and display helpers. Browser workflows still need validation.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Internal handoff
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Against a disposable migrated database, `.venv/bin/python -m app.workers.autopilot_worker --once` previews one cycle. Execution requires explicit `--execute` and can change reviews and internal queue records. Each cycle processes up to the configured limit for review work and separately up to that limit for existing approved clips. A missing or expired rights record blocks automatic approval. Human approval never waives handoff checks. A queued record does not authorize posting. No external publisher is connected.
+
+The two original PDFs in docs/ stay local because the checkpoint materials include personal conversation references. The scope matrix travels with source. Keep private backups of those originals, SQLite and corresponding storage separately from Git.
+
+## Operator workflows
+
+- **Sources** accepts local uploads, pasted HTTPS references and literal Excel rows. Use an .xlsx workbook up to 2 MB with URL, creator and niche in columns A–C of sheet1, up to 500 data rows. Formulas are invalid. The registry keeps normalized provider identities and row outcomes. Link a permitted local copy to a blocked reference. Drive import is disabled by default. See [provider gates](docs/Provider-gates.md) for authorization and retry behavior. Check for duplicates compares registered file hashes and samples recent local videos using FFmpeg and ffprobe. Visual matches require human review.
+- Expand **Source rights** on a video to record or revoke verified permissions. Store a local document reference without credentials. The operator remains responsible for verifying the underlying authorization.
+- **Autopilot** creates a paused policy. Review the settings and per-clip checks before enabling. A dry run cannot grant publishing permission. Holds and releases require a reason. The worker is separate from the web server.
+- **Accounts** records local destination preferences. **Schedule** accepts clips with durable internal handoffs and supports rescheduling, cancellation and checked manual downloads. Enter times in the browser's local zone. Limits use the destination zone. Review [provider gates](docs/Provider-gates.md) before sharing content.
+- **Discovery** searches the registry and previews authorized local refill candidates. **Analytics** reports internal operational counts. **Settings** shows a read-only inventory and stores source pins, retention preferences and the refill idle window. No external analytics, automatic replenishment or deletion runs from these views.
+
+Migration head is 0015. For existing installations, first back up the database and media and rehearse on a disposable copy. After upgrading, run `.venv/bin/python -m scripts.index_uploads` in backend/ to preview historical file indexing. The optional `--apply` flag adds registry rows for existing uploads without modifying media. Repeated runs skip indexed videos. The working database in this workspace has already been upgraded and indexed.
+
+## Optional YouTube metadata search
+
+Discovery works locally by default. To opt in, set CLIPFLOW_YOUTUBE_DISCOVERY=1 and YOUTUBE_API_KEY in the backend process environment, then restart that process. Keep the key server-side. Never prefix it with NEXT_PUBLIC. The configuration indicator checks presence only. The server sends no YouTube requests until the operator confirms quota use for a lookup.
+
+Enter a creator name to find candidate channels, then select the right channel and confirm the video search. A handle or channel ID can be used directly. Publication dates are inclusive UTC days. Each confirmed action makes at most three metadata requests and shows up to 20 public matches. Registering a result adds its reference and channel name to the local registry. No media is fetched and no rights are granted. Use the separate registration date filters to find saved references.
+
+## Lifecycle preferences
+
+Settings saves the idle window (24–36 hours), retention periods (90 days for originals and published clips, 7 days for intermediate audio by default) and per-source pins. Pins cover the source and its derived media. A local presence signal is sent at most once per minute after trusted pointer or keyboard input under normal operation. It contains no keys, positions or text. Only the latest timestamp is kept. Background polling does not count as activity. The activity clock is advisory. Unknown publication state blocks refill. No automatic deletion or job creation is enabled by these preferences.
+
+### Scoring evidence and review controls
+
+In Sources, open Scoring evidence on an upload. Record a dated trend report, audience profile or historical analytics summary with a plain report identifier. Use aggregate information you have verified. The summary goes into future scoring requests. Never enter sensitive data. Report identifiers stay local. The default validity limits are seven days for trends and 90 days for audience or historical reports. A replacement or withdrawal can block a prior score from automation. Reprocess only when authorized to use the model and its associated budget.
+
+Pause Autopilot to edit review settings. Saving leaves automation paused. Existing deadlines stay unchanged. In Schedule, Check time evaluates a proposed manual export without saving. Settings lists retention thresholds and source protection reasons. No remote publishing, automatic deletion or refill is enabled by these controls.
+
+## YouTube account and delivery checks
+
+Accounts shows each YouTube destination ID. Schedule offers a local metadata check for a planned YouTube clip. It rechecks rights, media and scoring without opening a Google session. The optional desktop account command uses macOS Keychain and the dependencies in backend/requirements-youtube.txt. See [provider gates](docs/Provider-gates.md) for the explicit account commands and limitations. Live submission is disconnected.
+
+Schedule also checks planned files locally across all six V1 platforms (`POST /api/v1/distribution/plans/{plan_id}/preflight`, plus dedicated YouTube metadata and Meta Reels checks) and displays performance-based posting windows once verified metric snapshots exist.
+
+## Lifecycle, delivery workers and restore drill
+
+- Run `.venv/bin/python -m app.workers.lifecycle_worker --once` in backend/ for a read-only dry-run pass of idle replenishment and daily retention planning. Explicit `--execute-refill` and `--execute-cleanup` flags are required before any job creation or verified expired file removal (tombstones are always recorded and canonical DB intelligence is preserved).
+- Run `.venv/bin/python -m app.workers.delivery_worker --once` in backend/ for a read-only dry-run pass of due scheduled plans and pending receipt reconciliations. Live submission requires both `--execute` and `CLIPFLOW_LIVE_PUBLISHING_ENABLED=1` alongside connected Keychain credentials.
+- Run `.venv/bin/python -m scripts.backup_restore_drill` to verify an isolated online SQLite backup and SHA-256 media parity.
+- See `backend/.env.example` for all optional provider credentials (OpenAI, YouTube OAuth, YouTube Discovery, Google Drive, Meta Graph/Threads, X). Secrets stay strictly server-side or in macOS Keychain.
+
+## Optional offline workload
+
+In a disposable backend copy with external credentials unset, run the following command. Five generated inputs are processed in a temporary workspace. Allow time and disk space for 50 FFmpeg renders. The transcript, selected intervals and scoring responses are synthetic. This drill measures local pipeline behavior only.
+
+```sh
+.venv/bin/python -m unittest discover -s tests -p workload_50.py -q
+```

@@ -1,0 +1,439 @@
+"use client";
+
+import { useState } from "react";
+
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+
+import {
+  CheckCircle2,
+  XCircle,
+  RotateCcw,
+  ClipboardCheck,
+  History,
+  Loader2,
+} from "lucide-react";
+
+import type { Clip } from "./clip-api";
+
+import {
+  getClipDetails,
+} from "./clip-management-api";
+
+import {
+  getReviewHistory,
+  submitReviewDecision,
+  type ReviewAction,
+} from "./clip-review-api";
+
+interface Props {
+  clip: Clip;
+  onUpdated: (clip: Clip) => void;
+}
+
+function formatStatus(status: string) {
+  return status
+    .replaceAll("_", " ")
+    .replace(/^./, (letter) =>
+      letter.toUpperCase(),
+    );
+}
+
+function statusColor(status: string) {
+  switch (status) {
+    case "approved":
+      return "text-emerald-400";
+
+    case "rejected":
+      return "text-red-400";
+
+    case "pending_review":
+      return "text-amber-400";
+
+    default:
+      return "text-zinc-400";
+  }
+}
+
+function formatDate(value: string) {
+  const normalized =
+    /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+      ? value
+      : `${value}Z`;
+
+  return new Date(normalized).toLocaleString();
+}
+
+export function ClipReviewPanel({
+  clip,
+  onUpdated,
+}: Props) {
+  const queryClient = useQueryClient();
+
+  const [reason, setReason] = useState("");
+
+  const [message, setMessage] = useState("");
+
+  const historyQuery = useQuery({
+    queryKey: ["clip-reviews", clip.clip_id],
+
+    queryFn: ({ signal }) =>
+      getReviewHistory(clip.clip_id, signal),
+
+    staleTime: 0,
+  });
+
+  const currentStatus =
+    historyQuery.data?.current_status ??
+    clip.review_status;
+
+  const qualityPassed =
+    clip.quality_status === "passed" ||
+    clip.quality_status === "passed_with_warnings";
+
+  const mutation = useMutation({
+    mutationFn: async (action: ReviewAction) => {
+      await submitReviewDecision(
+        clip.clip_id,
+        action,
+        reason,
+      );
+
+      return action;
+    },
+
+    onSuccess: async (action) => {
+      setReason("");
+
+      const messages = {
+        approve: "Clip approved successfully.",
+        reject: "Clip rejected successfully.",
+        reopen: "Clip reopened for review.",
+      };
+
+      setMessage(messages[action]);
+
+      try {
+        const updatedClip = await getClipDetails(
+          clip.clip_id,
+        );
+
+        queryClient.setQueryData(
+          ["clip-details", clip.clip_id],
+          updatedClip,
+        );
+
+        onUpdated(updatedClip);
+      } catch {
+        setMessage(
+          `${messages[action]} Reopen the preview to refresh its details.`,
+        );
+      }
+
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["clip-reviews", clip.clip_id],
+        }),
+
+        queryClient.invalidateQueries({
+          queryKey: ["clip-details", clip.clip_id],
+        }),
+
+        queryClient.invalidateQueries({
+          queryKey: ["clip-library"],
+        }),
+
+        queryClient.invalidateQueries({
+          queryKey: ["clip-library-stats"],
+        }),
+
+        queryClient.invalidateQueries({
+          queryKey: ["clips"],
+        }),
+      ]);
+    },
+
+    onError: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["clip-reviews", clip.clip_id],
+      });
+    },
+  });
+
+  const disabled =
+    mutation.isPending ||
+    historyQuery.isPending ||
+    historyQuery.isError;
+
+  function handleDecision(action: ReviewAction) {
+    if (disabled) return;
+
+    setMessage("");
+
+    mutation.mutate(action);
+  }
+
+  return (
+    <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
+
+      <div className="flex items-center justify-between gap-3">
+
+        <div className="flex items-center gap-2">
+
+          <ClipboardCheck
+            size={18}
+            className="text-indigo-400"
+          />
+
+          <h3 className="text-sm font-semibold">
+            Review decision
+          </h3>
+
+        </div>
+
+        <span
+          className={`text-xs font-medium ${statusColor(currentStatus)}`}
+        >
+          {formatStatus(currentStatus)}
+        </span>
+
+      </div>
+
+      {currentStatus === "pending_review" && (
+        <p className="text-xs leading-relaxed text-zinc-500">
+          Review the video, metadata and quality report
+          before approving it for publishing.
+        </p>
+      )}
+
+      {currentStatus === "approved" && (
+        <p className="rounded-lg bg-emerald-500/10 p-3 text-xs text-emerald-400">
+          This clip has been approved.
+          Reopen it to make further metadata changes.
+        </p>
+      )}
+
+      {currentStatus === "rejected" && (
+        <p className="rounded-lg bg-red-500/10 p-3 text-xs text-red-400">
+          This clip has been rejected.
+          Reopen it if another review is required.
+        </p>
+      )}
+
+      {currentStatus === "not_ready" && (
+        <p className="text-xs text-amber-400">
+          This clip is not ready for review.
+        </p>
+      )}
+
+      {clip.quality_status === "passed_with_warnings" &&
+        currentStatus === "pending_review" && (
+          <p className="rounded-lg bg-amber-500/10 p-3 text-xs text-amber-400">
+            Quality checks contain warnings.
+            Inspect them before approving this clip.
+          </p>
+      )}
+
+      {currentStatus !== "not_ready" && (
+        <div className="space-y-2">
+
+          <label
+            htmlFor="review-reason"
+            className="text-xs text-zinc-400"
+          >
+            Review notes (optional)
+          </label>
+
+          <textarea
+            id="review-reason"
+            rows={3}
+            maxLength={2000}
+            value={reason}
+            disabled={disabled}
+            onChange={(event) =>
+              setReason(event.target.value)
+            }
+            placeholder="Add a reason for your decision..."
+            className="w-full rounded-lg border border-zinc-700 bg-zinc-950 p-3 text-sm outline-none focus:border-indigo-500 disabled:opacity-50"
+          />
+
+          <p className="text-right text-xs text-zinc-500">
+            {reason.length}/2000
+          </p>
+
+        </div>
+      )}
+
+      {currentStatus === "pending_review" && (
+        <div className="grid grid-cols-2 gap-3">
+
+          <button
+            type="button"
+            disabled={disabled || !qualityPassed}
+            onClick={() => handleDecision("approve")}
+            className="flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 py-2.5 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
+          >
+            <CheckCircle2 size={16} />
+            Approve
+          </button>
+
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => handleDecision("reject")}
+            className="flex items-center justify-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2.5 text-sm font-medium text-red-400 hover:bg-red-500/20 disabled:opacity-40"
+          >
+            <XCircle size={16} />
+            Reject
+          </button>
+
+        </div>
+      )}
+
+      {(currentStatus === "approved" ||
+        currentStatus === "rejected") && (
+
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => handleDecision("reopen")}
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-700 px-4 py-2.5 text-sm hover:bg-zinc-800 disabled:opacity-40"
+        >
+          <RotateCcw size={16} />
+          Reopen for review
+        </button>
+
+      )}
+
+      {mutation.isPending && (
+        <div className="flex items-center gap-2 text-xs text-zinc-400">
+          <Loader2
+            size={15}
+            className="animate-spin"
+          />
+          Saving review decision...
+        </div>
+      )}
+
+      {mutation.isError && (
+        <p
+          role="alert"
+          className="rounded-lg bg-red-500/10 p-3 text-sm text-red-400"
+        >
+          {mutation.error.message}
+        </p>
+      )}
+
+      {message && (
+        <p
+          role="status"
+          className="rounded-lg bg-emerald-500/10 p-3 text-sm text-emerald-400"
+        >
+          {message}
+        </p>
+      )}
+
+      <details className="border-t border-zinc-800 pt-4">
+
+        <summary className="cursor-pointer text-sm font-medium text-indigo-400">
+
+          <span className="inline-flex items-center gap-2">
+            <History size={15} />
+            Review history
+            ({historyQuery.data?.count ?? 0})
+          </span>
+
+        </summary>
+
+        <div className="mt-4 space-y-3">
+
+          {historyQuery.isPending ? (
+
+            <p className="text-xs text-zinc-500">
+              Loading review history...
+            </p>
+
+          ) : historyQuery.isError ? (
+
+            <div className="space-y-2">
+
+              <p className="text-xs text-red-400">
+                {historyQuery.error.message}
+              </p>
+
+              <button
+                type="button"
+                onClick={() => historyQuery.refetch()}
+                className="text-xs text-indigo-400"
+              >
+                Retry
+              </button>
+
+            </div>
+
+          ) : historyQuery.data.reviews.length === 0 ? (
+
+            <p className="text-xs text-zinc-500">
+              No review decisions recorded yet.
+            </p>
+
+          ) : (
+
+            [...historyQuery.data.reviews]
+              .reverse()
+              .map((review) => (
+
+                <div
+                  key={review.review_id}
+                  className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-950/50 p-3"
+                >
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+
+                    <span
+                      className={`text-xs font-medium ${statusColor(review.new_status)}`}
+                    >
+                      {formatStatus(review.decision)}
+                    </span>
+
+                    <span className="text-xs text-zinc-500">
+                      {formatDate(review.created_at)}
+                    </span>
+
+                  </div>
+
+                  <p className="text-xs text-zinc-400">
+                    {formatStatus(review.previous_status)}
+                    {" → "}
+                    {formatStatus(review.new_status)}
+                  </p>
+
+                  {review.reason && (
+                    <p className="whitespace-pre-wrap text-sm text-zinc-300">
+                      {review.reason}
+                    </p>
+                  )}
+
+                  <p className="text-xs text-zinc-600">
+                    Reviewer: {review.reviewer_type}
+                    {review.reviewer_identifier
+                      ? ` · ${review.reviewer_identifier}`
+                      : ""}
+                  </p>
+
+                </div>
+
+              ))
+
+          )}
+
+        </div>
+
+      </details>
+
+    </section>
+  );
+}

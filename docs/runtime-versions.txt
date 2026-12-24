@@ -1,0 +1,5 @@
+Python 3.12.16
+v26.4.0
+11.17.0
+git version 2.54.0 (Apple Git-157)
+ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers

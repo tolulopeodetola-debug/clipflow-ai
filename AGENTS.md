@@ -1,17 +1,9 @@
-<!-- BEGIN:nextjs-agent-rules -->
+# ClipFlow AI engineering instructions
 
-## This is NOT the Next.js you know
+Read README.md and docs/V1.md first. The owner's frozen V1.0 decisions and master requirements PDF govern scope. Use the current tree, generated contracts and tests for implementation evidence. Record discrepancies. Preserve the existing application, caption engine, migrations, history and user edits. Link changes to R01–R13 and B00–B12. Put additions in V2 unless the owner changes scope. Report the audit before feature work.
 
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
-
-This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
-
-<!-- END:nextjs-agent-rules -->
-
-<!-- BEGIN:nextjs-agent-upgrade -->
-
-## Next.js upgrade reminders
-
-Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
-
-<!-- END:nextjs-agent-upgrade -->
+- Follow frontend/AGENTS.md for Next.js. Keep UI state backed by real APIs. Never invent metrics, rights, scores or provider success.
+- Keep loopback defaults, workspace boundaries and immutable job attempts. Use explicit Alembic revisions. Rehearse migrations and restore on disposable copies. Never reset or delete user data.
+- Protect secrets, OAuth grants, media, models, logs and databases. Inspect staged paths and content before committing. Never print environment contents. No uploads, paid calls, live posts or destructive cleanup without explicit authorization.
+- Fail closed on missing or stale evidence. Preserve human decisions and the 180-minute review ceiling. Revalidate rights, quality and policy before handoff. Scoring, content readiness, internal queueing and verified publication are separate states. Reconcile uncertain outcomes before retrying.
+- Run the checks in README.md in isolation. Mock providers. Report exact counts, fixture dependencies and blocked checks. Refresh API and schema snapshots after contract changes. Record date, revision, requirement IDs, migration/config impact, evidence, limitations and next action in docs/V1.md after each milestone.

@@ -1,0 +1,592 @@
+"use client";
+import Link from "next/link";
+import { appConfig } from "@/config/app";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/api/client";
+import { formatStatus } from "@/utils/format";
+
+type ConnectionInfo = {
+  status: string;
+  external_account_id: string | null;
+  brand_handle: string | null;
+  granted_scopes: string[];
+  last_verified_at: string | null;
+  last_error: string | null;
+};
+
+type Profile = {
+  id: string;
+  platform: string;
+  handle: string;
+  timezone: string;
+  daily_limit: number;
+  spacing_minutes: number;
+  connected?: boolean;
+  connection?: ConnectionInfo;
+};
+
+type DeliveryState = {
+  state: string;
+  attempt: number;
+  recorded_at: string;
+  retry_after: string | null;
+  remote_id: string | null;
+};
+
+type Plan = {
+  id: string;
+  destination_id: string;
+  handoff_id: string;
+  planned_at: string;
+  updated_at: string;
+  status: string;
+  latest_delivery?: DeliveryState | null;
+};
+
+type Calendar = {
+  destinations: Profile[];
+  handoffs: { id: string; title: string; clip_id: string }[];
+  plans: Plan[];
+};
+
+type Capability = {
+  platform: string;
+  delivery_mode: string;
+  automatic_dispatch_enabled: boolean;
+  requires_public_media_url: boolean;
+  format_summary: string;
+  gate_status: string;
+  blockers: string[];
+};
+
+type CredentialsStatus = {
+  live_publishing_enabled: boolean;
+  openai_configured: boolean;
+  youtube_oauth_configured: boolean;
+  youtube_discovery_enabled: boolean;
+  google_drive_enabled: boolean;
+  meta_app_configured: boolean;
+  meta_media_host_configured: boolean;
+  x_app_configured: boolean;
+  tiktok_mode: string;
+};
+
+type SlotRecommendation = {
+  destination_id: string;
+  platform: string;
+  timezone: string;
+  basis: string;
+  sample_posts: number;
+  recommended_hours: {
+    local_hour: number;
+    window_label: string;
+    sample_posts: number;
+    avg_views: number | null;
+    avg_retention_pct: number | null;
+  }[];
+  note: string;
+};
+
+const field = "mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-950 p-2";
+const button = "rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold hover:bg-indigo-500 disabled:opacity-40";
+const platforms = ["TikTok", "Instagram Reels", "Facebook Reels", "YouTube Shorts", "X", "Threads"];
+const profileLabel = (a: Profile) => a.platform + " · @" + a.handle;
+
+export function Distribution({ accounts = false }: { accounts?: boolean }) {
+  const [edit, setEdit] = useState<Plan | null>(null);
+  const [selectedDestId, setSelectedDestId] = useState<string>("");
+  const client = useQueryClient();
+  const query = useQuery({
+    queryKey: ["distribution"],
+    queryFn: () => apiRequest<Calendar>("/distribution"),
+    refetchInterval: 30000,
+  });
+  const credsQuery = useQuery({
+    queryKey: ["credentials-status"],
+    queryFn: () => apiRequest<CredentialsStatus>("/distribution/credentials-status"),
+    refetchInterval: 60000,
+  });
+  const capsQuery = useQuery({
+    queryKey: ["capabilities"],
+    queryFn: () => apiRequest<{ platforms: Capability[] }>("/distribution/capabilities"),
+    enabled: accounts,
+  });
+  const activeDestId = edit?.destination_id || selectedDestId || query.data?.destinations[0]?.id || "";
+  const slotsQuery = useQuery({
+    queryKey: ["recommended-slots", activeDestId],
+    queryFn: () => apiRequest<SlotRecommendation>("/distribution/destinations/" + activeDestId + "/recommended-slots"),
+    enabled: !accounts && Boolean(activeDestId),
+  });
+
+  const write = useMutation({
+    mutationFn: ({ path, body, method = "POST" }: { path: string; body?: object; method?: string }) =>
+      apiRequest("/distribution/" + path, { method, ...(body ? { body: JSON.stringify(body) } : {}) }),
+    onSuccess: () => setEdit(null),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: ["distribution"] }),
+      client.invalidateQueries({ queryKey: ["metrics"] }),
+    ]),
+  });
+  const preview = useMutation({
+    mutationFn: (body: object) =>
+      apiRequest<{ destination_time: string; timezone: string; planned_count: number; daily_limit: number }>(
+        "/distribution/plans/preview",
+        { method: "POST", body: JSON.stringify(body) },
+      ),
+  });
+  const data = query.data;
+  const creds = credsQuery.data;
+  if (query.isError) return <p role="alert">{query.error.message} <button className={button} onClick={() => query.refetch()}>Retry</button></p>;
+  if (!data) return <p>Loading destinations…</p>;
+
+  return <div className="space-y-6">
+    <h1 className="text-3xl font-bold">{accounts ? "Accounts" : "Schedule"}</h1>
+    <p className="rounded-lg border border-amber-700/40 bg-amber-900/10 p-4 text-sm text-amber-200">
+      {creds?.live_publishing_enabled
+        ? "Live publishing flag is ON. Connected accounts require explicit operator confirmation and full revalidation before dispatch."
+        : "Manual export and local preflight active. Set CLIPFLOW_LIVE_PUBLISHING_ENABLED=1 and connect an account to authorize guarded remote posting."}
+    </p>
+    <p className="text-sm text-zinc-400">TikTok Direct Post excludes private team upload tools. Check branding and permissions before sharing manually.</p>
+    {write.error && <p role="alert" className="text-red-300">{write.error.message}</p>}
+    {accounts ? <>
+      {creds && (
+        <section className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-5">
+          <h2 className="font-semibold">Server credential & live readiness</h2>
+          <p className="text-xs text-zinc-400">Checks presence of server environment variables only. Secrets are never sent to the browser or stored in SQLite.</p>
+          <div className="grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              ["Live publishing gate", creds.live_publishing_enabled],
+              ["OpenAI API key", creds.openai_configured],
+              ["YouTube Desktop OAuth", creds.youtube_oauth_configured],
+              ["YouTube Discovery API", creds.youtube_discovery_enabled],
+              ["Google Drive Import", creds.google_drive_enabled],
+              ["Meta App (IG/FB/Threads)", creds.meta_app_configured],
+              ["Meta Public Media URL", creds.meta_media_host_configured],
+              ["X API App", creds.x_app_configured],
+            ].map(([label, ok]) => (
+              <div key={String(label)} className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2">
+                <span className="text-zinc-300">{String(label)}</span>
+                <span className={ok ? "font-medium text-emerald-400" : "text-zinc-500"}>
+                  {ok ? "Configured" : "Not set"}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <form className="grid gap-4 rounded-xl border border-zinc-800 bg-zinc-900 p-5 text-sm sm:grid-cols-2" onSubmit={e => {
+        e.preventDefault();
+        const values = new FormData(e.currentTarget);
+        write.mutate({
+          path: "destinations",
+          body: {
+            ...Object.fromEntries(values),
+            daily_limit: Number(values.get("daily_limit")),
+            spacing_minutes: Number(values.get("spacing_minutes")),
+          },
+        });
+      }}>
+        <label>Platform<select className={field} name="platform">{platforms.map(p => <option key={p}>{p}</option>)}</select></label>
+        <label>Account handle<input className={field} required name="handle" placeholder="@channel" maxLength={100} /></label>
+        <label>Destination time zone<input className={field} required name="timezone_name" defaultValue={Intl.DateTimeFormat().resolvedOptions().timeZone} /></label>
+        <label>Daily limit<input className={field} required name="daily_limit" type="number" min={1} max={1000} /></label>
+        <label>Minimum spacing in minutes<input className={field} required name="spacing_minutes" type="number" min={1} max={1440} /></label>
+        <button className={button + " self-end"} disabled={write.isPending}>Save local profile</button>
+      </form>
+
+      {data.destinations.map(a => <article key={a.id} className="space-y-3 rounded-xl border border-zinc-800 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-semibold">{profileLabel(a)}</h2>
+          <span className={`rounded-full border px-2.5 py-0.5 text-xs ${
+            a.connected ? "border-emerald-700 bg-emerald-950/40 text-emerald-300" : "border-zinc-700 text-zinc-300"
+          }`}>
+            {formatStatus(a.connection?.status ?? "disconnected")}
+          </span>
+        </div>
+        <p className="text-sm text-zinc-400">
+          {a.timezone} · {a.daily_limit} per day · {a.spacing_minutes} min apart
+          {a.connection?.external_account_id ? ` · Account ${a.connection.external_account_id}` : " · Manual export"}
+        </p>
+
+        {a.platform !== "TikTok" && (
+          <AccountConnectionPanel
+            destination={a}
+            busy={write.isPending}
+            onConnect={(body) => write.mutate({ path: `destinations/${a.id}/connect`, body })}
+            onDisconnect={() => {
+              if (window.confirm(`Disconnect ${profileLabel(a)} and remove its Keychain grant?`)) {
+                write.mutate({ path: `destinations/${a.id}/disconnect` });
+              }
+            }}
+          />
+        )}
+
+        <form className="flex flex-wrap items-end gap-2 text-xs" onSubmit={e => {
+          e.preventDefault();
+          const raw = String(new FormData(e.currentTarget).get("brand_handle") || "").trim();
+          write.mutate({
+            path: `destinations/${a.id}/brand`,
+            method: "PUT",
+            body: { brand_handle: raw || null },
+          });
+        }}>
+          <label className="text-zinc-400">
+            Channel brand handle (optional)
+            <input
+              name="brand_handle"
+              defaultValue={a.connection?.brand_handle ?? ""}
+              placeholder="@BrandMark"
+              maxLength={24}
+              className="mt-1 block rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-sm text-zinc-100"
+            />
+          </label>
+          <button disabled={write.isPending} className="rounded-lg border border-zinc-700 px-3 py-1.5 hover:bg-zinc-800">
+            Save brand
+          </button>
+        </form>
+        {a.platform === "YouTube Shorts" && <p className="break-all text-xs text-zinc-400">
+          YouTube destination ID · {a.id} · OAuth grants stay strictly in macOS Keychain.
+        </p>}
+      </article>)}
+
+      {capsQuery.data && (
+        <section className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-5">
+          <h2 className="font-semibold">V1 provider capability & release-gate matrix</h2>
+          <div className="grid gap-3 md:grid-cols-2">
+            {capsQuery.data.platforms.map(cap => (
+              <article key={cap.platform} className="space-y-1.5 rounded-lg border border-zinc-800 bg-zinc-950 p-4 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-zinc-100">{cap.platform}</h3>
+                  <span className="rounded border border-zinc-700 px-2 py-0.5 text-zinc-300">{formatStatus(cap.delivery_mode)}</span>
+                </div>
+                <p className="text-zinc-300">{cap.format_summary}</p>
+                {cap.requires_public_media_url && (
+                  <p className="text-amber-300">Requires managed HTTPS media URL hosting for API container upload.</p>
+                )}
+                <ul className="list-disc pl-4 text-zinc-400">
+                  {cap.blockers.map(b => <li key={b}>{b}</li>)}
+                </ul>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <Link href="/schedule" className="block text-indigo-300">Open schedule →</Link>
+    </> : <>
+      {!data.destinations.length ? <Link href="/accounts" className="text-indigo-300">Add a destination profile →</Link> :
+        !data.handoffs.length ? <p>No clips have passed internal handoff. <Link className="text-indigo-300" href="/autopilot">Inspect Autopilot →</Link></p> :
+        <form onChange={() => preview.reset()} key={edit?.id ?? "new"} className="grid gap-4 rounded-xl border border-zinc-800 bg-zinc-900 p-5 text-sm md:grid-cols-2" onSubmit={e => {
+          e.preventDefault();
+          const v = new FormData(e.currentTarget);
+          const body = {
+            destination_id: edit?.destination_id ?? v.get("destination"),
+            handoff_id: edit?.handoff_id ?? v.get("handoff"),
+            planned_at: new Date(String(v.get("time"))).toISOString(),
+            expected_updated_at: edit?.updated_at ?? null,
+          };
+          if ((e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "preview") preview.mutate(body);
+          else { preview.reset(); write.mutate({ path: "plans", method: "PUT", body }); }
+        }}>
+          <label>Destination
+            <select
+              name="destination"
+              className={field}
+              disabled={!!edit}
+              defaultValue={edit?.destination_id ?? activeDestId}
+              onChange={e => setSelectedDestId(e.target.value)}
+            >
+              {data.destinations.map(a => <option key={a.id} value={a.id}>{profileLabel(a)}</option>)}
+            </select>
+          </label>
+          <label>Queued clip<select className={field} name="handoff" disabled={!!edit} defaultValue={edit?.handoff_id}>{data.handoffs.map(h => <option key={h.id} value={h.id}>{h.title}</option>)}</select></label>
+          <label>Time on this device<input required type="datetime-local" className={field} name="time" /></label>
+          <div className="flex flex-wrap gap-3 self-end">
+            <button value="preview" className={button} disabled={preview.isPending || write.isPending}>Check time</button>
+            <button className={button} disabled={write.isPending || preview.isPending}>{edit ? "Reschedule" : "Plan manual export"}</button>
+            {edit && <button type="button" onClick={() => { preview.reset(); setEdit(null); }}>Stop editing</button>}
+          </div>
+          {preview.error && <p role="alert">{preview.error.message}</p>}
+          {preview.data && <p role="status">Available at {preview.data.destination_time} ({preview.data.timezone}) · {preview.data.planned_count} of {preview.data.daily_limit} daily slots including this plan. Nothing saved.</p>}
+        </form>}
+
+      {slotsQuery.data && (
+        <section className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-900 p-4 text-sm">
+          <h2 className="font-semibold">Recommended posting windows ({slotsQuery.data.timezone})</h2>
+          {slotsQuery.data.recommended_hours.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {slotsQuery.data.recommended_hours.map(slot => (
+                <span key={slot.local_hour} className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs">
+                  {slot.window_label} · {slot.sample_posts} post(s){slot.avg_views !== null ? ` · avg ${slot.avg_views} views` : ""}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-zinc-400">{slotsQuery.data.note}</p>
+          )}
+        </section>
+      )}
+
+      {data.plans.map(p => {
+        const account = data.destinations.find(a => a.id === p.destination_id);
+        const handoff = data.handoffs.find(h => h.id === p.handoff_id);
+        if (!account || !handoff) return null;
+        const deliveryState = p.latest_delivery?.state;
+        const canReconcile = deliveryState && ["submitting", "unknown", "accepted"].includes(deliveryState);
+        const isVerified = deliveryState === "verified";
+        return <article key={p.id} className="space-y-3 rounded-xl border border-zinc-800 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">{handoff.title}</h2>
+            {p.latest_delivery && (
+              <span className="rounded-full border border-zinc-700 px-2.5 py-0.5 text-xs text-zinc-300">
+                Delivery: {formatStatus(p.latest_delivery.state)}{p.latest_delivery.remote_id ? ` · ${p.latest_delivery.remote_id}` : ""}
+              </span>
+            )}
+          </div>
+          <p className="text-sm text-zinc-300">{profileLabel(account)} · {formatStatus(p.status)} · {new Date(p.planned_at).toLocaleString(undefined, { timeZone: account.timezone })} {account.timezone}</p>
+          {["Instagram Reels", "Facebook Reels"].includes(account.platform) && p.status === "planned" &&
+            <ReelsPreview key={p.updated_at} plan={p} />}
+          {account.platform === "YouTube Shorts" && p.status === "planned" &&
+            <YouTubePreview key={p.updated_at} plan={p} />}
+          {["TikTok", "X", "Threads"].includes(account.platform) && p.status === "planned" &&
+            <PlatformPreflight key={p.updated_at} plan={p} platform={account.platform} />}
+
+          {p.status === "planned" && account.platform !== "TikTok" && account.connected && (
+            <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+              {!deliveryState || deliveryState === "retry_wait" ? (
+                <button
+                  disabled={write.isPending || !creds?.live_publishing_enabled}
+                  className="rounded-lg bg-emerald-700 px-3 py-1.5 font-medium text-white hover:bg-emerald-600 disabled:opacity-40"
+                  title={creds?.live_publishing_enabled ? "Dispatch through delivery journal" : "Set CLIPFLOW_LIVE_PUBLISHING_ENABLED=1 on backend"}
+                  onClick={() => {
+                    if (window.confirm(`Authorize live submission of "${handoff.title}" to ${profileLabel(account)}?`)) {
+                      write.mutate({
+                        path: `plans/${p.id}/publish`,
+                        body: { authorized: true, privacy: "private", made_for_kids: false, synthetic_media: false },
+                      });
+                    }
+                  }}
+                >
+                  {creds?.live_publishing_enabled ? "Publish now (guarded)" : "Live publish disabled"}
+                </button>
+              ) : null}
+              {canReconcile && (
+                <button
+                  disabled={write.isPending}
+                  className="rounded-lg border border-amber-700 px-3 py-1.5 text-amber-200 hover:bg-amber-950/50"
+                  onClick={() => write.mutate({ path: `plans/${p.id}/reconcile` })}
+                >
+                  Reconcile receipt
+                </button>
+              )}
+              {isVerified && (
+                <button
+                  disabled={write.isPending}
+                  className="rounded-lg border border-indigo-700 px-3 py-1.5 text-indigo-200 hover:bg-indigo-950/50"
+                  onClick={() => write.mutate({ path: `plans/${p.id}/sync-metrics` })}
+                >
+                  Sync live metrics
+                </button>
+              )}
+            </div>
+          )}
+
+          {p.latest_delivery && <DeliveryTimeline planId={p.id} />}
+          <div className="flex flex-wrap gap-4 text-sm text-indigo-300">
+            {p.status === "planned" && <a href={appConfig.apiBaseUrl.replace(/\/$/, "") + "/distribution/plans/" + p.id + "/download"}>Download MP4</a>}
+            <button disabled={write.isPending} onClick={() => { preview.reset(); setEdit(p); }}>Reschedule</button>
+            {p.status === "planned" && <button disabled={write.isPending} onClick={() => {
+              if (window.confirm("Cancel this manual export plan?")) write.mutate({ path: "plans/" + p.id + "/cancel", body: { expected_updated_at: p.updated_at } });
+            }}>Cancel plan</button>}
+            <Link href="/clips">Open clip library</Link>
+          </div>
+        </article>;
+      })}
+    </>}
+  </div>;
+}
+
+function AccountConnectionPanel({
+  destination,
+  busy,
+  onConnect,
+  onDisconnect,
+}: {
+  destination: Profile;
+  busy: boolean;
+  onConnect: (body: { external_account_id: string; access_token?: string }) => void;
+  onDisconnect: () => void;
+}) {
+  if (destination.connected) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-900/50 bg-emerald-950/20 px-3 py-2 text-xs">
+        <span className="text-emerald-200">
+          Connected · ID {destination.connection?.external_account_id}
+          {destination.connection?.last_verified_at ? ` · Verified ${new Date(destination.connection.last_verified_at).toLocaleString()}` : ""}
+        </span>
+        <button
+          disabled={busy}
+          className="rounded border border-zinc-700 px-2.5 py-1 text-zinc-200 hover:bg-zinc-800"
+          onClick={onDisconnect}
+        >
+          Disconnect
+        </button>
+      </div>
+    );
+  }
+
+  const isYouTube = destination.platform === "YouTube Shorts";
+  return (
+    <details className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs">
+      <summary className="cursor-pointer font-medium text-indigo-300">
+        {isYouTube ? "Connect YouTube account (Google OAuth)" : `Connect ${destination.platform} account (Keychain)`}
+      </summary>
+      <form
+        className="mt-3 grid gap-2 sm:grid-cols-2"
+        onSubmit={e => {
+          e.preventDefault();
+          const fd = new FormData(e.currentTarget);
+          const external_account_id = String(fd.get("external_account_id") || "").trim();
+          const token = String(fd.get("access_token") || "").trim();
+          onConnect(isYouTube ? { external_account_id } : { external_account_id, access_token: token });
+        }}
+      >
+        <label className="text-zinc-300">
+          {isYouTube ? "YouTube Channel ID (UC…)" : `${destination.platform} Account / Page ID`}
+          <input
+            name="external_account_id"
+            required
+            placeholder={isYouTube ? "UCxxxxxxxxxxxxxxxxxxxxxx" : "178414..."}
+            className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 p-1.5 text-zinc-100"
+          />
+        </label>
+        {!isYouTube && (
+          <label className="text-zinc-300">
+            OAuth Access Token (stored in macOS Keychain only)
+            <input
+              name="access_token"
+              type="password"
+              required
+              autoComplete="off"
+              className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 p-1.5 text-zinc-100"
+            />
+          </label>
+        )}
+        <button
+          disabled={busy}
+          className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-40 sm:col-span-2"
+        >
+          {isYouTube ? "Sign in with Google & verify channel" : `Bind ${destination.platform} credential`}
+        </button>
+      </form>
+    </details>
+  );
+}
+
+type YouTubeCheck = {
+  metadata: { snippet: { title: string; description: string }; status: { privacyStatus: string } };
+  media_sha256: string;
+  plan_updated_at: string;
+};
+
+function YouTubePreview({ plan }: { plan: Plan }) {
+  const check = useMutation({
+    mutationFn: (body: object) => apiRequest<YouTubeCheck>("/distribution/plans/" + plan.id + "/youtube-preview",
+      { method: "POST", body: JSON.stringify(body) }),
+  });
+  return <details className="py-2 text-sm">
+    <summary className="cursor-pointer text-indigo-300">YouTube preflight</summary>
+    <p className="my-3 text-zinc-400">Local check only. These selections are temporary. No upload or account access.</p>
+    <form className="grid gap-3 md:grid-cols-3" onChange={() => check.reset()} onSubmit={e => {
+      e.preventDefault();
+      const fields = new FormData(e.currentTarget);
+      check.mutate({
+        privacy: fields.get("privacy"),
+        made_for_kids: fields.get("kids") === "yes",
+        synthetic_media: fields.get("synthetic") === "yes",
+      });
+    }}>
+      <label>Visibility<select className={field} name="privacy" required defaultValue="">
+        <option value="" disabled>Select visibility</option>
+        <option value="private">Private</option><option value="unlisted">Unlisted</option><option value="public">Public</option>
+      </select></label>
+      {[["kids", "Made for kids?"], ["synthetic", "Realistic altered or synthetic media?"]].map(([name, label]) =>
+        <label key={name}>{label}<select className={field} required name={name} defaultValue="">
+          <option value="" disabled>Choose</option><option value="yes">Yes</option><option value="no">No</option>
+        </select></label>)}
+      <button className={button} disabled={check.isPending}>Check YouTube metadata</button>
+    </form>
+    {check.error && <p role="alert">{check.error.message}</p>}
+    {check.data && <div role="status" className="mt-3 break-words">
+      {check.data.plan_updated_at !== plan.updated_at ? "Plan changed. Refresh before checking again." : <>
+        <p>Local checks passed · {formatStatus(check.data.metadata.status.privacyStatus)}</p>
+        <p>{check.data.metadata.snippet.title}</p>
+        <p>{check.data.metadata.snippet.description}</p>
+        <p className="break-all text-xs text-zinc-400">SHA-256 · {check.data.media_sha256}</p>
+      </>}
+    </div>}
+  </details>;
+}
+
+function ReelsPreview({ plan }: { plan: Plan }) {
+  const check = useMutation({
+    mutationFn: () => apiRequest<{ checks: Record<string, boolean>; notes: string[]; media: { duration: number; fps: number; width: number; height: number } }>(
+      "/distribution/plans/" + plan.id + "/reels-preview", { method: "POST" }),
+  });
+  const media = check.data?.media;
+  return <div className="space-y-2 text-sm">
+    <button className={button} disabled={check.isPending} onClick={() => check.mutate()}>
+      {check.isPending ? "Inspecting…" : "Check Reels format"}
+    </button>
+    {check.error && <p role="alert">{check.error.message}</p>}
+    {check.data && media && <div role="status">
+      <p>{media.width} × {media.height} · {media.fps.toFixed(2)} fps · {media.duration.toFixed(2)} s</p>
+      <ul>{Object.entries(check.data.checks).map(([label, ok]) =>
+        <li key={label} className={ok ? "text-emerald-300" : "text-amber-300"}>{ok ? "Pass" : "Check required"} · {label}</li>)}</ul>
+      {check.data.notes.map(note => <p key={note}>{note}</p>)}
+      <p className="text-zinc-400">Local format checks only. No upload or provider approval.</p>
+    </div>}
+  </div>;
+}
+
+function PlatformPreflight({ plan, platform }: { plan: Plan; platform: string }) {
+  const check = useMutation({
+    mutationFn: () => apiRequest<{ checks: Record<string, boolean>; notes: string[]; media: { duration: number; fps: number; width: number; height: number } }>(
+      "/distribution/plans/" + plan.id + "/preflight", { method: "POST" }),
+  });
+  const media = check.data?.media;
+  return <div className="space-y-2 text-sm">
+    <button className={button} disabled={check.isPending} onClick={() => check.mutate()}>
+      {check.isPending ? "Inspecting…" : `Check ${platform} format`}
+    </button>
+    {check.error && <p role="alert">{check.error.message}</p>}
+    {check.data && media && <div role="status">
+      <p>{media.width} × {media.height} · {media.fps.toFixed(2)} fps · {media.duration.toFixed(2)} s</p>
+      <ul>{Object.entries(check.data.checks).map(([label, ok]) =>
+        <li key={label} className={ok ? "text-emerald-300" : "text-amber-300"}>{ok ? "Pass" : "Check required"} · {label}</li>)}</ul>
+      {check.data.notes.map(note => <p key={note} className="text-xs text-zinc-400">{note}</p>)}
+    </div>}
+  </div>;
+}
+
+function DeliveryTimeline({ planId }: { planId: string }) {
+  const events = useQuery({
+    queryKey: ["plan-events", planId],
+    queryFn: () => apiRequest<{ events: { id: string; sequence: number; attempt: number; state: string; recorded_at: string; remote_id: string | null }[] }>(
+      "/distribution/plans/" + planId + "/events"),
+  });
+  if (!events.data?.events.length) return null;
+  return <details className="text-xs text-zinc-400">
+    <summary className="cursor-pointer text-zinc-300">Delivery journal ({events.data.events.length} events)</summary>
+    <ul className="mt-2 space-y-1 pl-3">
+      {events.data.events.map(ev => (
+        <li key={ev.id}>
+          #{ev.sequence} (attempt {ev.attempt}) · {formatStatus(ev.state)} · {new Date(ev.recorded_at).toLocaleString()}
+          {ev.remote_id ? ` · ${ev.remote_id}` : ""}
+        </li>
+      ))}
+    </ul>
+  </details>;
+}

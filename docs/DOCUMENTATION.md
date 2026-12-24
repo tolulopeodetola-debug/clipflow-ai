@@ -1,0 +1,227 @@
+# ClipFlow AI — Comprehensive V1 Documentation & Operations Runbook
+
+> **Version:** V1.0 Implementation Baseline (Schema Revision `0015`, 80 OpenAPI paths, 25 application tables, 11 Next.js routes)
+> **Updated:** 24 December 2026
+> **Scope:** Single-owner autonomous short-form video production and distribution workspace (`R01–R13`, `B00–B12`).
+
+---
+
+## 1. Product Overview
+
+ClipFlow AI turns authorized long-form video sources into platform-ready 9:16 vertical short-form clips with burned-in word-highlighted captions, optional workspace branding, automated technical QC, evidence-based 8-dimension AI scoring, hybrid human/autopilot review (up to a 180-minute ceiling), durable internal handoffs, multi-platform scheduling/preflight, guarded live publishing with receipt reconciliation, verified performance analytics, autonomous idle replenishment, and auditable retention cleanup.
+
+### Core Safety & Engineering Invariants
+- **Single-owner workspace:** Loopback defaults (`127.0.0.1`), workspace-scoped rows, and immutable job attempts.
+- **No fabricated data:** Missing evidence, views, likes, comments, shares, or retention stay `null` (never invented or zero-filled).
+- **Fail-closed gates:** Automatic approval and handoff require current verified commercial rights, passing technical QC, valid scoring provenance, and active policy checks. Human approval never waives rights or media checks.
+- **Separation of states:** Scoring, content readiness, internal handoff (`queued`), delivery submission (`submitting`/`accepted`), and verified publication (`verified`) are strictly separate states.
+- **No double posting:** Every remote submission is claimed inside a SQLite `BEGIN IMMEDIATE` transaction before contacting a provider; timeouts or unknown outcomes require read-only `lookup` reconciliation before any retry.
+- **Secrets stay off disk/DB:** OAuth grants and access tokens live in macOS Keychain (`ClipFlow.YouTube.v1`, `ClipFlow.Meta.v1`, `ClipFlow.X.v1`) or server environment variables — never in SQLite, browser variables, logs, or Git.
+
+---
+
+## 2. System Architecture
+
+```mermaid
+flowchart LR
+    UI["Next.js 16 Operator UI\n(11 Screens · TanStack Query)"] <--> API["FastAPI REST API\n(80 Paths · SQLite + Alembic 0015)"]
+    API --> PW["Processing Worker\n(FFmpeg · faster-whisper · OpenAI)"]
+    API --> AW["Autopilot Worker\n(Eligibility · Deadlines · Handoff)"]
+    API --> DW["Delivery Worker\n(Reconcile · Guarded Dispatch)"]
+    API --> LW["Lifecycle Worker\n(Idle Refill · Retention Tombstones)"]
+    PW --> ST["Local Media Storage\n(uploads · audio · processing_results)"]
+    DW --> PR["Provider Registry\n(YouTube · Meta · X · TikTok Manual)"]
+    PR <--> KC["macOS Keychain\n(OAuth Grants & Sessions)"]
+```
+
+### Tech Stack
+- **Backend:** Python 3.12, FastAPI, Uvicorn, SQLAlchemy 2, Alembic (`0015`), SQLite (foreign keys enabled), Pydantic v2, `faster-whisper` (CPU `int8`), OpenAI SDK, FFmpeg (`libass`, `libx264`, `drawtext`) & `ffprobe`, Pillow, OpenCV, SoundFile, `httpx`, `keyring` (macOS Keychain).
+- **Frontend:** Next.js 16.5 (App Router, Webpack build), React 19, TypeScript, Tailwind CSS, TanStack Query, Lucide Icons, Base UI / shadcn primitives.
+
+---
+
+## 3. Quick Start (Local Development & Demo)
+
+### Prerequisites
+- macOS Apple Silicon (or Linux with FFmpeg `libass` + `libx264` + `drawtext` and `ffprobe` on `PATH`)
+- Python 3.12 (`backend/.venv`)
+- Node.js 26+ (`frontend/node_modules`)
+
+### 1. Configure Environment
+```sh
+cd clipflow-ai/backend
+cp .env.example .env
+# Edit .env to add OPENAI_API_KEY and any optional social credentials
+```
+
+### 2. Migrate & Start Backend API
+```sh
+cd clipflow-ai/backend
+.venv/bin/python -m alembic upgrade head
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+- API root: `http://127.0.0.1:8000/`
+- Health: `http://127.0.0.1:8000/health` and `http://127.0.0.1:8000/api/v1/operations/health`
+- Interactive OpenAPI Docs: `http://127.0.0.1:8000/docs`
+
+### 3. Start Frontend UI
+```sh
+cd clipflow-ai/frontend
+npm ci
+npm run dev
+```
+- Operator Dashboard: `http://localhost:3000`
+- Optional custom backend URL: set `NEXT_PUBLIC_API_BASE_URL` in `frontend/.env.local` and include the frontend origin in `CLIPFLOW_CORS_ORIGINS` on the backend.
+
+### 4. Background Workers (Separate Terminals)
+All workers default to safe dry-run / non-destructive operation unless explicit execution flags are supplied:
+
+| Worker | Dry-Run / Preview | Execute Mode |
+|---|---|---|
+| Processing | — | `.venv/bin/python -m app.workers.processing_worker` |
+| Autopilot | `.venv/bin/python -m app.workers.autopilot_worker --once` | `.venv/bin/python -m app.workers.autopilot_worker --once --execute` |
+| Delivery | `.venv/bin/python -m app.workers.delivery_worker --once` | `CLIPFLOW_LIVE_PUBLISHING_ENABLED=1 .venv/bin/python -m app.workers.delivery_worker --once --execute` |
+| Lifecycle (Refill + Cleanup) | `.venv/bin/python -m app.workers.lifecycle_worker --once` | `.venv/bin/python -m app.workers.lifecycle_worker --once --execute-refill --execute-cleanup` |
+
+---
+
+## 4. Database Schema (Alembic Revision `0015` · 25 Application Tables)
+
+| Revision | Tables | Responsibility |
+|---|---|---|
+| `0001` | `workspaces`, `videos`, `processing_jobs`, `candidates`, `clip_assets`, `review_decisions` | Core workspace, uploads, durable jobs, attempts, rendered clips, and review history |
+| `0002–0003` | `scoring_policies`, `clip_scores` | Versioned 8-dimension scoring policy and evidence-bearing preliminary/final assessments |
+| `0004–0006` | `autopilot_policies`, `clip_autopilots`, `autopilot_events`, `autopilot_retries` | Hybrid review lifecycle, 180-min cap, holds/releases, transitions, and bounded retries |
+| `0007–0008` | `publishing_handoffs`, `content_rights_evidence` | Durable internal handoff boundary and commercial rights evidence records |
+| `0009` | `source_entries` | Canonical source registry, SHA-256 upload fingerprints, URL/Excel batch rows, duplicate links |
+| `0010` | `destinations`, `export_plans` | Multi-platform destination profiles, timezone/cadence/daily limits, and export calendar |
+| `0011` | `lifecycle_settings`, `source_protection` | Idle window (24–36h), retention periods (90d/90d/7d), activity clock, and source pins |
+| `0012` | `source_observations` | Dated operator trend, audience, and historical analytics reports with versioning/withdrawal |
+| `0013` | `delivery_events` | Append-only delivery receipt journal per export plan (`submitting`, `accepted`, `verified`, etc.) |
+| `0014` | `metric_snapshots`, `replenishment_runs`, `cleanup_events` (+ `lifecycle_settings.automatic_cleanup`, `cleanup_frequency`) | Verified post performance snapshots, idle refill audit log, and retention cleanup tombstones |
+| `0015` | `destination_connections` | Non-secret provider connection state, external account IDs, Keychain refs, scopes, and brand handles |
+
+Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `docs/orm.sql`.
+
+---
+
+## 5. Operator UI Screens (All 11 Frozen V1 Routes)
+
+| Route | Screen | Key Capabilities |
+|---|---|---|
+| `/` | **Overview** | Live KPI counts, pipeline funnel, processing queue health, recent clips |
+| `/sources` | **Sources** | Local upload, URL paste, `.xlsx` bulk import (up to 500 rows), rights evidence, scoring observations, Drive import, duplicate/similarity check |
+| `/processing` | **Processing** | Job queue progress, stage tracking, attempt history, retry failed/interrupted jobs |
+| `/clips` | **Clip Library** | Search, filter, sort, pagination, Range-206 video preview, QC report, 8-dimension scoring breakdown, metadata editor, readiness & download |
+| `/reviews` | **Review Queue** | Human approve, reject, reopen, reason logging, full audit trail |
+| `/discovery` | **Discovery** | Opt-in YouTube channel/video search, evidence-based niche & trend ranking, idle replenishment preview, dry-run/guarded enqueue, run audit history |
+| `/autopilot` | **Autopilot** | Paused-first policy creation, pause/resume, adaptive review window editor (1–180 min), clip hold/release, per-clip dry-run eligibility & handoff inspection |
+| `/accounts` | **Accounts** | Server credential readiness panel, 6-platform destination profiles, Google OAuth / Keychain connect & disconnect, brand handle binding, 6-platform capability & release-gate matrix |
+| `/schedule` | **Schedule** | Timezone-aware export calendar, slot availability check, performance-based recommended posting hours, 6-platform local preflight, guarded live publish / reconcile / sync metrics, delivery journal timeline, checked MP4 download |
+| `/analytics` | **Analytics** | 24h production metrics (unique segments, repeat renders, median wait/processing), job/QC/review distributions, verified post performance (views/likes/comments/shares/retention), platform & niche breakdowns, delivery state summary |
+| `/settings` | **Settings** | Storage inventory, retention preferences (90d/90d/7d + daily automatic cleanup toggle + 24–36h idle window), source pinning with protection reasons, dry-run cleanup planner, tombstone audit history |
+
+---
+
+## 6. REST API Surface (80 Paths)
+
+Full machine-readable contract: `docs/openapi.json`.
+
+- **Health & Operations (`/health`, `/api/v1/operations/*`)**
+  - `GET /health`, `GET /api/v1/operations/health`
+  - `GET /api/v1/operations/analytics`, `GET/POST /api/v1/operations/metrics/snapshots`
+  - `GET /api/v1/operations/inventory`, `PUT /api/v1/operations/settings`, `POST /api/v1/operations/activity`, `PUT /api/v1/operations/videos/{video_id}/pin`
+  - `POST /api/v1/operations/cleanup/plan`, `GET /api/v1/operations/cleanup/history`
+  - `GET /api/v1/operations/refill`, `POST /api/v1/operations/refill/run`
+- **Videos, Sources & Discovery (`/api/v1/videos/*`, `/api/v1/sources/*`)**
+  - Upload, list, stream, process (`POST /api/v1/videos/{id}/process`)
+  - Registry, bulk URL/Excel import, link local upload, similarity check, opt-in Drive import, opt-in YouTube search, dated observations (`GET/POST/PUT withdraw`), `GET /api/v1/sources/niche-ranking`
+- **Jobs, Clips, Reviews & Metadata (`/api/v1/jobs/*`, `/api/v1/clips/*`)**
+  - Job listing/status/retry/result; clip search/filter/stats/scoring/preview/download/readiness; approve/reject/reopen/history; metadata PATCH
+- **Autopilot & Rights (`/api/v1/operator/*`)**
+  - Dashboard, paused-first policy toggle, review window editor, hold/release intervention, per-clip dry-run, source rights verify/append/revoke
+- **Accounts, Scheduling & Guarded Delivery (`/api/v1/distribution/*`)**
+  - `GET /api/v1/distribution`, `GET /api/v1/distribution/capabilities`, `GET /api/v1/distribution/credentials-status`
+  - `POST /api/v1/distribution/destinations`, `PUT .../brand`, `POST .../connect`, `POST .../disconnect`, `GET .../recommended-slots`
+  - `POST /api/v1/distribution/plans/preview`, `PUT /api/v1/distribution/plans`, `POST .../cancel`, `GET .../download`
+  - `POST .../preflight`, `POST .../youtube-preview`, `POST .../reels-preview`
+  - `GET .../events`, `POST .../publish`, `POST .../reconcile`, `POST .../sync-metrics`
+
+---
+
+## 7. Connecting Credentials & Going Live
+
+Edit `clipflow-ai/backend/.env` (never commit `.env`):
+
+1. **OpenAI (Live Moment Detection & 8-Dimension Scoring)**
+   - Set `OPENAI_API_KEY=sk-...`
+2. **YouTube Shorts (Fastest Live Social Publishing)**
+   - In Google Cloud Console, enable **YouTube Data API v3**, create an **OAuth 2.0 Desktop App** client, and add your Google email as a Test User.
+   - Set `CLIPFLOW_GOOGLE_CLIENT_ID` and `CLIPFLOW_GOOGLE_CLIENT_SECRET` in `backend/.env`.
+   - Restart backend → open **Accounts** → add your YouTube Shorts destination → click **Connect YouTube account**, enter your Channel ID (`UC...`), and complete Google login in your browser (stored in macOS Keychain).
+   - Or via CLI: `.venv/bin/python -m scripts.youtube_account connect <DESTINATION_UUID> <CHANNEL_ID>`.
+3. **Meta (Instagram Reels, Facebook Reels, Threads)**
+   - Set `CLIPFLOW_META_APP_ID`, `CLIPFLOW_META_APP_SECRET`, and (for Instagram Reels & Threads) `CLIPFLOW_META_MEDIA_BASE_URL=https://...` pointing to your public HTTPS clip host.
+   - Bind your Page / IG Professional / Threads Account ID & access token in **Accounts** (stored in macOS Keychain).
+4. **X (Twitter)**
+   - Set `CLIPFLOW_X_CLIENT_ID` and `CLIPFLOW_X_CLIENT_SECRET` (requires paid X API write + video upload tier).
+   - Bind your numeric X User ID & OAuth token in **Accounts**.
+5. **Enable Guarded Live Publishing**
+   - Set `CLIPFLOW_LIVE_PUBLISHING_ENABLED=1` and restart backend.
+   - Start with `private` or `unlisted` visibility on YouTube, verify receipt with **Reconcile receipt**, then pull live counters with **Sync live metrics**.
+6. **TikTok**
+   - Kept strictly as **Manual Export Only** (TikTok Direct Post rules exclude private single-owner automation utilities). Use **Check TikTok format** and **Download MP4**.
+
+---
+
+## 8. Deployment Guide (GitHub & Vercel)
+
+### GitHub (Private Repository)
+Never commit `.env`, `clipflow.db`, `backend/storage/`, `backend/models/`, `.bak` files, or the local `docs/*.pdf` files (all ignored by root `.gitignore`).
+```sh
+gh auth login
+gh repo create clipflow-ai --private --source=. --remote=origin --push
+```
+
+### Vercel (Next.js Frontend)
+- Deploy `clipflow-ai/frontend` as a Vercel project (`frontend/vercel.json` is preconfigured for Next.js Webpack builds).
+- Set `NEXT_PUBLIC_API_BASE_URL` in Vercel Project Environment Variables:
+  - For local operator use: `http://127.0.0.1:8000/api/v1` (your local browser connects directly to your local FastAPI backend while viewing the Vercel-hosted UI — add your Vercel URL to `CLIPFLOW_CORS_ORIGINS` in `backend/.env`).
+  - Note: The FastAPI media processing backend (FFmpeg, `faster-whisper`, SQLite, local disk storage, macOS Keychain) is designed for local single-owner execution in V1. Cloud object storage, PostgreSQL, and distributed GPU workers belong to V2.
+
+---
+
+## 9. Testing, Capacity & Backup/Restore Verification
+
+```sh
+# Backend full isolated regression suite (1,925 tests)
+cd clipflow-ai/backend
+env -u OPENAI_API_KEY -u YOUTUBE_API_KEY -u CLIPFLOW_DRIVE_ACCESS_TOKEN \
+  -u CLIPFLOW_GOOGLE_CLIENT_ID -u CLIPFLOW_GOOGLE_CLIENT_SECRET \
+  -u CLIPFLOW_META_APP_ID -u CLIPFLOW_META_APP_SECRET \
+  -u CLIPFLOW_X_CLIENT_ID -u CLIPFLOW_X_CLIENT_SECRET \
+  -u CLIPFLOW_LIVE_PUBLISHING_ENABLED \
+  .venv/bin/python -m unittest discover -s tests -q
+
+# Optional 50-clip offline capacity drill (5 jobs -> 50 unique clips in ~52s)
+.venv/bin/python -m unittest discover -s tests -p workload_50.py -q
+
+# Coordinated read-only SQLite backup & storage SHA-256 restore drill
+.venv/bin/python -m scripts.backup_restore_drill
+
+# Frontend tests, lint, TypeScript & production Webpack build
+cd ../frontend
+npm test && npm run lint && node_modules/.bin/tsc --noEmit --incremental false && npm run build
+```
+
+---
+
+## 10. Live Demo Script (5-Minute Walkthrough)
+
+1. **Overview (`/`) & Header Status:** Show live API connectivity, Autopilot status badge, database revision (`0015`), pipeline funnel, and existing generated clips.
+2. **Sources (`/sources`):** Show uploaded videos, SHA-256 registry, bulk URL/Excel import, Source Rights panel, and Scoring Observations panel.
+3. **Clips (`/clips`) & Reviews (`/reviews`):** Play a vertical 720×1280 captioned clip preview, inspect the 14-check QC report and 8-dimension scoring evidence, and review decision audit trail.
+4. **Autopilot (`/autopilot`):** Show paused-first policy, adaptive review windows (up to 180 min), hold/release controls, and per-clip dry-run eligibility/handoff checks.
+5. **Accounts (`/accounts`):** Show **Server credential & live readiness**, the **6-platform capability & release-gate matrix**, brand handle binding, and the YouTube Google OAuth / Meta / X Keychain connection panels.
+6. **Schedule (`/schedule`):** Show destination calendar, slot check, recommended posting windows, universal 6-platform format preflight, guarded publish/reconcile/metrics controls, and MP4 download.
+7. **Discovery (`/discovery`), Analytics (`/analytics`) & Settings (`/settings`):** Show niche & trend ranking, autonomous idle replenishment dry-run check, verified post performance dashboard, retention preferences (90d/90d/7d + daily cleanup), source pinning, and dry-run cleanup planner.

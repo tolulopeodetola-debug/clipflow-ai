@@ -1,0 +1,66 @@
+from fastapi import APIRouter
+
+from pydantic import BaseModel, Field
+
+from app.services.clip_review_service import (
+    approve_clip,
+    reject_clip,
+    reopen_clip,
+    get_review_history,
+)
+
+
+router = APIRouter(
+    prefix="/api/v1/clips",
+    tags=["Clip Reviews"],
+)
+
+
+class ReviewRequest(BaseModel):
+
+    reason: str | None = Field(
+        default=None,
+        max_length=2000,
+    )
+
+
+@router.post("/{clip_id}/approve")
+def approve(
+    clip_id: str,
+    request: ReviewRequest | None = None,
+):
+
+    return approve_clip(
+        clip_id,
+        request.reason if request else None,
+    )
+
+
+@router.post("/{clip_id}/reject")
+def reject(
+    clip_id: str,
+    request: ReviewRequest | None = None,
+):
+
+    return reject_clip(
+        clip_id,
+        request.reason if request else None,
+    )
+
+
+@router.post("/{clip_id}/reopen")
+def reopen(
+    clip_id: str,
+    request: ReviewRequest | None = None,
+):
+
+    return reopen_clip(
+        clip_id,
+        request.reason if request else None,
+    )
+
+
+@router.get("/{clip_id}/reviews")
+def review_history(clip_id: str):
+
+    return get_review_history(clip_id)

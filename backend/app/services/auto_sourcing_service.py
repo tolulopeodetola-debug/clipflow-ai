@@ -381,11 +381,12 @@ def discover_related_youtube_videos(
             if len(discovered) >= limit * 2:
                 break
 
-    # Prefer normal videos ahead of active livestreams so downloads succeed cleanly.
+    # Prefer direct channel uploads (youtube_api / youtube_rss) and normal videos ahead of livestreams/search.
     discovered.sort(
         key=lambda item: (
             "🔴" in (item.get("title") or "")
-            or "[live]" in (item.get("title") or "").lower()
+            or "[live]" in (item.get("title") or "").lower(),
+            0 if item.get("discovery_source") in ("youtube_api", "youtube_rss") else 1,
         )
     )
     return discovered[:limit]
@@ -519,8 +520,10 @@ def run_auto_sourcing(
             )
         else:
             batch_id = str(uuid4())
-            selected = discovered[: cfg_snapshot["max_videos_per_run"]]
-            for idx, item in enumerate(selected, 1):
+            target_count = cfg_snapshot["max_videos_per_run"]
+            for idx, item in enumerate(discovered, 1):
+                if len(acquired_video_ids) >= target_count:
+                    break
                 try:
                     with factory() as session:
                         res = link_import.import_row(
@@ -546,6 +549,8 @@ def run_auto_sourcing(
                     acquired_video_ids.append(res["video_id"])
                 if res.get("job_id"):
                     queued_job_ids.append(res["job_id"])
+                if res.get("status") == "needs_media" and len(per_video_results) >= target_count:
+                    break
 
             if acquired_video_ids:
                 status = "retrieved"
@@ -558,7 +563,7 @@ def run_auto_sourcing(
                     r["import_result"].get("status") == "needs_media" for r in per_video_results
                 ) else "failed"
                 rationale = (
-                    f"Registered {len(selected)} discovered YouTube video(s); "
+                    f"Registered {len(per_video_results)} discovered YouTube video(s); "
                     "enable direct YouTube download approval to retrieve automatically."
                     if status == "needs_media"
                     else "Auto-sourcing retrieval failed for all discovered candidates."

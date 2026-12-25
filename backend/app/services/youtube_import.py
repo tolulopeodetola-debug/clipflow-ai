@@ -155,11 +155,9 @@ def fetch_approved(key, directory):
     else:
         args.append("--no-js-runtimes")
     fmt = (
-        f"bestvideo[ext=mp4][height<=1080][vcodec^=avc1][filesize<={max_bytes}]"
-        f"+bestaudio[ext=m4a]"
-        f"/bestvideo[ext=mp4][height<=1080][filesize<={max_bytes}]+bestaudio[ext=m4a]"
-        f"/best[ext=mp4][protocol=https][filesize<={max_bytes}]"
-        f"/best[ext=mp4][filesize<={max_bytes}]"
+        "bestvideo[ext=mp4][height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]"
+        "/bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]"
+        "/best[ext=mp4]/best"
     )
     args.extend(["-f", fmt, "-o", str(path), "--", "https://www.youtube.com/watch?v=" + key])
     try:

@@ -46,7 +46,8 @@ def validate_candidate(candidate, video_duration):
     if start < 0 or end > video_duration:
         return None
 
-    if duration < 30 or duration > 90:
+    min_dur = 12 if video_duration < 60 else 30
+    if duration < min_dur or duration > 90:
         return None
 
     if not 1 <= score <= 100:
@@ -134,6 +135,8 @@ def detect_moments(video_id: str):
             detail="Transcript contains no readable text.",
         )
 
+    min_prompt = 12 if video_duration < 60 else 30
+    max_prompt = int(min(90, max(35, video_duration)))
     prompt = f"""
 You are an expert short-form video editor and content strategist.
 
@@ -155,7 +158,7 @@ A good candidate should:
    controversial, or highly relatable element.
 5. Avoid starting halfway through a sentence or ending before the
    thought is complete.
-6. Be between 30 and 90 seconds long.
+6. Be between {min_prompt} and {max_prompt} seconds long.
 7. Have timestamps grounded in the supplied transcript.
 
 DURATION DISTRIBUTION:
@@ -203,8 +206,7 @@ TIMESTAMPED TRANSCRIPT:
 
     try:
         client = get_client()
-
-        response = client.chat.completions.create(
+        create_kwargs = dict(
             model=VISION if local_enabled() else _model,
             messages=[
                 {
@@ -224,6 +226,10 @@ TIMESTAMPED TRANSCRIPT:
             temperature=0.3,
             timeout=180,
         )
+        if local_enabled():
+            create_kwargs["extra_body"] = {"think": False}
+
+        response = client.chat.completions.create(**create_kwargs)
 
         content = response.choices[0].message.content
 

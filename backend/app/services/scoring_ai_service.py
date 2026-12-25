@@ -165,8 +165,7 @@ def request_ai_assessment(
         client = get_scoring_client()
 
     try:
-
-        response = client.chat.completions.create(
+        create_kwargs = dict(
             model=selected_model,
             messages=messages,
             response_format={
@@ -175,6 +174,10 @@ def request_ai_assessment(
             max_completion_tokens=MAX_OUTPUT_TOKENS,
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
+        if local_enabled():
+            create_kwargs["extra_body"] = {"think": False}
+
+        response = client.chat.completions.create(**create_kwargs)
 
     except AuthenticationError:
 

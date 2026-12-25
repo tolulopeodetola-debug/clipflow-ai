@@ -123,6 +123,27 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
     queryFn: () => apiRequest<SlotRecommendation>("/distribution/destinations/" + activeDestId + "/recommended-slots"),
     enabled: !accounts && Boolean(activeDestId),
   });
+  const approvedClipsQuery = useQuery({
+    queryKey: ["approved-clips-for-handoff"],
+    queryFn: () =>
+      apiRequest<{ clips: { clip_id: string; title: string; quality_status: string; duration_seconds: number }[] }>(
+        "/clips?review_status=approved&page_size=20"
+      ),
+    enabled: !accounts,
+    refetchInterval: 30000,
+  });
+  const ownerHandoff = useMutation({
+    mutationFn: (clipId: string) =>
+      apiRequest("/distribution/clips/" + clipId + "/owner-handoff", {
+        method: "POST",
+        body: JSON.stringify({ reason: "Owner direct handoff from Schedule" }),
+      }),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: ["distribution"] }),
+      client.invalidateQueries({ queryKey: ["approved-clips-for-handoff"] }),
+      client.invalidateQueries({ queryKey: ["operator"] }),
+    ]),
+  });
 
   const write = useMutation({
     mutationFn: ({ path, body, method = "POST" }: { path: string; body?: object; method?: string }) =>
@@ -286,8 +307,46 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
 
       <Link href="/schedule" className="block text-indigo-300">Open schedule →</Link>
     </> : <>
+      {(() => {
+        const handedOffIds = new Set(data.handoffs.map(h => h.clip_id));
+        const readyApproved = (approvedClipsQuery.data?.clips ?? []).filter(c => !handedOffIds.has(c.clip_id));
+        if (!readyApproved.length) return null;
+        return (
+          <section className="space-y-3 rounded-xl border border-indigo-500/30 bg-zinc-900 p-5 text-sm">
+            <div>
+              <h2 className="font-semibold">Approved clips ready for Owner Direct Handoff</h2>
+              <p className="mt-1 text-xs text-zinc-400">
+                Requires passing QC, intact rendered media, and confirmed source rights. Unattended Autopilot keeps its strict 8-dimension policy.
+              </p>
+            </div>
+            {ownerHandoff.error && <p role="alert" className="text-xs text-red-300">{ownerHandoff.error.message}</p>}
+            <div className="divide-y divide-zinc-800">
+              {readyApproved.map(clip => (
+                <div key={clip.clip_id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+                  <div>
+                    <p className="font-medium text-zinc-100">{clip.title}</p>
+                    <p className="text-xs text-zinc-400">
+                      {clip.duration_seconds.toFixed(1)}s · QC {formatStatus(clip.quality_status)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={ownerHandoff.isPending}
+                    className={button}
+                    onClick={() => ownerHandoff.mutate(clip.clip_id)}
+                  >
+                    {ownerHandoff.isPending && ownerHandoff.variables === clip.clip_id
+                      ? "Handing off…"
+                      : "Send to Schedule (Owner Handoff)"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+      })()}
       {!data.destinations.length ? <Link href="/accounts" className="text-indigo-300">Add a destination profile →</Link> :
-        !data.handoffs.length ? <p>No clips have passed internal handoff. <Link className="text-indigo-300" href="/autopilot">Inspect Autopilot →</Link></p> :
+        !data.handoffs.length ? <p>No clips have passed internal handoff yet. Approve a clip in <Link className="text-indigo-300 underline" href="/reviews">Reviews</Link> or <Link className="text-indigo-300 underline" href="/autopilot">inspect Autopilot →</Link></p> :
         <form onChange={() => preview.reset()} key={edit?.id ?? "new"} className="grid gap-4 rounded-xl border border-zinc-800 bg-zinc-900 p-5 text-sm md:grid-cols-2" onSubmit={e => {
           e.preventDefault();
           const v = new FormData(e.currentTarget);

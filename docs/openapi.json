@@ -2994,6 +2994,57 @@
         }
       }
     },
+    "/api/v1/distribution/clips/{clip_id}/owner-handoff": {
+      "post": {
+        "tags": [
+          "Manual export planning"
+        ],
+        "summary": "Owner Direct Handoff",
+        "operationId": "owner_direct_handoff_api_v1_distribution_clips__clip_id__owner_handoff_post",
+        "parameters": [
+          {
+            "name": "clip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Clip Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerHandoffBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/distribution/plans/{plan_id}/download": {
       "get": {
         "tags": [
@@ -5231,6 +5282,20 @@
           "confirmed"
         ],
         "title": "ObservationBody"
+      },
+      "OwnerHandoffBody": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 3,
+            "title": "Reason",
+            "default": "Explicit owner direct handoff for manual publishing"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "OwnerHandoffBody"
       },
       "PauseRequest": {
         "properties": {

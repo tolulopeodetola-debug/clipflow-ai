@@ -246,16 +246,28 @@ def validate_handoff(db, workspace, handoff, when):
                                 clip=clip, workspace_id=workspace)
     except AutopilotHandoffError as exc:
         raise HTTPException(409, "Handoff failed revalidation.") from exc
-    policy = db.get(AutopilotPolicy, handoff.policy_id)
-    current = evaluate_autopilot_eligibility(db, workspace_id=workspace, clip_asset_id=clip.id)
-    if (not policy or not policy.is_active or policy.configuration != handoff.policy_snapshot.get("configuration")
-            or current.score_id != handoff.score_id or not current.score_validation_passed
-            or not current.media_validation_passed or current.policy_id != handoff.policy_id
-            or set(current.blockers) != {"handoff_already_recorded"} or not clip.title.strip()):
-        raise HTTPException(409, "Policy, score, metadata or media has changed. Review the clip.")
-    score = db.get(ClipScore, handoff.score_id)
-    if not score or not references_current(db, video, score.evidence, when):
-        raise HTTPException(409, "Scoring observations must cover the planned time.")
+    is_owner_direct = (
+        isinstance(handoff.policy_snapshot, dict)
+        and handoff.policy_snapshot.get("mode") == "owner_direct"
+    )
+    if is_owner_direct:
+        if (
+            job.status != "completed"
+            or clip.quality_status not in {"passed", "passed_with_warnings"}
+            or not clip.title.strip()
+        ):
+            raise HTTPException(409, "Clip quality, job state or title is invalid. Review the clip.")
+    else:
+        policy = db.get(AutopilotPolicy, handoff.policy_id)
+        current = evaluate_autopilot_eligibility(db, workspace_id=workspace, clip_asset_id=clip.id)
+        if (not policy or not policy.is_active or policy.configuration != handoff.policy_snapshot.get("configuration")
+                or current.score_id != handoff.score_id or not current.score_validation_passed
+                or not current.media_validation_passed or current.policy_id != handoff.policy_id
+                or set(current.blockers) != {"handoff_already_recorded"} or not clip.title.strip()):
+            raise HTTPException(409, "Policy, score, metadata or media has changed. Review the clip.")
+        score = db.get(ClipScore, handoff.score_id)
+        if not score or not references_current(db, video, score.evidence, when):
+            raise HTTPException(409, "Scoring observations must cover the planned time.")
     for instant in (datetime.now(timezone.utc), when):
         rights = verify_content_rights(db, workspace_id=workspace, video_id=video.id, now=instant)
         if not rights.confirmed or not rights.evidence_id:
@@ -266,6 +278,32 @@ def validate_handoff(db, workspace, handoff, when):
         return validate_autopilot_media(clip=clip, candidate=candidate, job=job)
     except AutopilotMediaValidationError as exc:
         raise HTTPException(409, "Media is unavailable or changed.") from exc
+
+
+class OwnerHandoffBody(Input):
+    reason: str = Field(
+        default="Explicit owner direct handoff for manual publishing",
+        min_length=3,
+        max_length=500,
+    )
+
+
+@router.post("/clips/{clip_id}/owner-handoff")
+def owner_direct_handoff(clip_id: UUID, body: OwnerHandoffBody, db: Session = Depends(get_db)):
+    from app.services.owner_handoff_service import create_owner_direct_handoff
+
+    db.execute(text("BEGIN IMMEDIATE"))
+    workspace = owner(db)
+    if not workspace:
+        raise HTTPException(404, "Workspace not found.")
+    try:
+        result = create_owner_direct_handoff(
+            db, workspace, str(clip_id), reason=body.reason
+        )
+    except AutopilotHandoffError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    db.commit()
+    return result
 
 
 @router.get("/plans/{plan_id}/download", response_class=FileResponse)

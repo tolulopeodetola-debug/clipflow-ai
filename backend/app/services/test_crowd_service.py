@@ -561,13 +561,36 @@ def latest_session(db, workspace, clip_id, platform):
 
 def require_nomination(db, workspace, clip_id, platform, path):
     from app.services.delivery_journal import DeliveryBlocked
-    session = latest_session(db,workspace,clip_id,platform)
-    if (not session or not session.vision_model or not session.media_sha256
-            or session.human_override_verdict == "quarantined" or session.verdict != "nominated"
-            or db.scalar(select(QuarantinedClip.id).where(QuarantinedClip.clip_asset_id==clip_id,
-                QuarantinedClip.status=="quarantined"))):
+    session = latest_session(db, workspace, clip_id, platform)
+    if (
+        not session
+        or not session.vision_model
+        or not session.media_sha256
+        or session.human_override_verdict == "quarantined"
+        or db.scalar(
+            select(QuarantinedClip.id).where(
+                QuarantinedClip.clip_asset_id == clip_id,
+                QuarantinedClip.status == "quarantined",
+            )
+        )
+    ):
         raise DeliveryBlocked("A current local vision nomination for this platform is required.")
-    votes = db.scalars(select(PanelVote).where(PanelVote.session_id==session.id,
-                    PanelVote.judge_type=="ai_persona")).all()
-    if not _vision_winner(session, votes) or local_inference.digest(path) != session.media_sha256:
+    if local_inference.digest(path) != session.media_sha256:
+        raise DeliveryBlocked("Panel quorum, threshold or media fingerprint failed.")
+    owner_override_nominated = (
+        session.human_override_verdict == "nominated"
+        and bool((session.human_override_reason or "").strip())
+        and session.human_override_at is not None
+    )
+    if owner_override_nominated:
+        return
+    if session.verdict != "nominated":
+        raise DeliveryBlocked("A current local vision nomination for this platform is required.")
+    votes = db.scalars(
+        select(PanelVote).where(
+            PanelVote.session_id == session.id,
+            PanelVote.judge_type == "ai_persona",
+        )
+    ).all()
+    if not _vision_winner(session, votes):
         raise DeliveryBlocked("Panel quorum, threshold or media fingerprint failed.")

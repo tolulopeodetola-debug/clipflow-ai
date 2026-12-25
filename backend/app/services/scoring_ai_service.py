@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dotenv import load_dotenv
-from app.services.local_inference import VISION, local_client, local_enabled
+from app.services.local_inference import VISION, local_client, local_enabled, local_json_chat
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -160,12 +160,45 @@ def request_ai_assessment(
             "Scoring model cannot be empty."
         )
 
+    if client is None and local_enabled():
+        try:
+            local_res = local_json_chat(
+                messages,
+                model=selected_model,
+                temperature=0.2,
+                timeout=REQUEST_TIMEOUT_SECONDS,
+                num_predict=MAX_OUTPUT_TOKENS,
+            )
+        except Exception as exc:
+            raise ScoringAIRetryableError(
+                f"Local Ollama scoring request failed: {exc}"
+            ) from None
+        content = local_res["content"]
+        if len(content) > MAX_RESPONSE_CHARACTERS:
+            raise ScoringAIResponseError(
+                "Local scoring response exceeded the maximum allowed size."
+            )
+        in_tok = local_res.get("prompt_eval_count")
+        out_tok = local_res.get("eval_count")
+        tot_tok = (in_tok + out_tok) if isinstance(in_tok, int) and isinstance(out_tok, int) else None
+        return RawScoringResponse(
+            content=content,
+            requested_model=selected_model,
+            model_name=local_res["model"],
+            prompt_version=SCORING_PROMPT_VERSION,
+            scoring_engine_version=SCORING_ENGINE_VERSION,
+            response_id=None,
+            input_tokens=in_tok if isinstance(in_tok, int) else None,
+            output_tokens=out_tok if isinstance(out_tok, int) else None,
+            total_tokens=tot_tok,
+        )
+
     if client is None:
 
         client = get_scoring_client()
 
     try:
-        create_kwargs = dict(
+        response = client.chat.completions.create(
             model=selected_model,
             messages=messages,
             response_format={
@@ -174,10 +207,6 @@ def request_ai_assessment(
             max_completion_tokens=MAX_OUTPUT_TOKENS,
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
-        if local_enabled():
-            create_kwargs["extra_body"] = {"think": False}
-
-        response = client.chat.completions.create(**create_kwargs)
 
     except AuthenticationError:
 

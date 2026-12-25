@@ -6,7 +6,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import HTTPException
 from openai import OpenAI
-from app.services.local_inference import VISION, local_client, local_enabled
+from app.services.local_inference import VISION, local_client, local_enabled, local_json_chat
 
 load_dotenv()
 
@@ -205,33 +205,33 @@ TIMESTAMPED TRANSCRIPT:
 """
 
     try:
-        client = get_client()
-        create_kwargs = dict(
-            model=VISION if local_enabled() else _model,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You identify high-quality standalone short-form "
-                        "video moments. Follow the requested JSON schema "
-                        "and never invent transcript content or timestamps."
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": prompt,
-                },
-            ],
-            response_format={"type": "json_object"},
-            temperature=0.3,
-            timeout=180,
-        )
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You identify high-quality standalone short-form "
+                    "video moments. Follow the requested JSON schema "
+                    "and never invent transcript content or timestamps."
+                ),
+            },
+            {
+                "role": "user",
+                "content": prompt,
+            },
+        ]
         if local_enabled():
-            create_kwargs["extra_body"] = {"think": False}
-
-        response = client.chat.completions.create(**create_kwargs)
-
-        content = response.choices[0].message.content
+            local_res = local_json_chat(messages, model=VISION, temperature=0.3, timeout=180)
+            content = local_res["content"]
+        else:
+            client = get_client()
+            response = client.chat.completions.create(
+                model=_model,
+                messages=messages,
+                response_format={"type": "json_object"},
+                temperature=0.3,
+                timeout=180,
+            )
+            content = response.choices[0].message.content
 
         if not content:
             raise ValueError("The AI returned an empty response.")

@@ -27,6 +27,32 @@ def local_client():
                   http_client=httpx.Client(trust_env=False,follow_redirects=False,timeout=180))
 
 
+def local_json_chat(messages, *, model: str = VISION, temperature: float = 0.25, timeout: int = 120, num_predict: int = 4096):
+    """Call Ollama native /api/chat with think=False so reasoning models return fast JSON."""
+    payload = {
+        "model": model,
+        "think": False,
+        "stream": False,
+        "format": "json",
+        "options": {"temperature": temperature, "num_ctx": 16384, "num_predict": num_predict},
+        "messages": messages,
+    }
+    with httpx.Client(trust_env=False, follow_redirects=False, timeout=timeout) as http:
+        resp = http.post(HOST + "/api/chat", json=payload)
+        resp.raise_for_status()
+        body = resp.json()
+    content = (body.get("message") or {}).get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("Local Ollama model returned an empty JSON response.")
+    return {
+        "content": content.strip(),
+        "model": str(body.get("model") or model),
+        "done_reason": body.get("done_reason") or "stop",
+        "prompt_eval_count": body.get("prompt_eval_count"),
+        "eval_count": body.get("eval_count"),
+    }
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream,"sha256").hexdigest()

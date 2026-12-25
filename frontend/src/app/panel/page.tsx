@@ -43,6 +43,7 @@ type PanelSession = {
   approval_pct: number;
   average_score: number;
   verdict: "nominated" | "quarantined";
+  vision_winner: boolean;
   effective_verdict: "nominated" | "quarantined";
   human_override_verdict: string | null;
   human_override_reason: string | null;
@@ -87,11 +88,31 @@ export default function TestCrowdPage() {
   const [rosterPlatform, setRosterPlatform] = useState<(typeof PLATFORMS)[number]>("YouTube Shorts");
 
   const clips = useRecentClips();
+  const controls = useQuery({
+    queryKey: ["worker-controls"],
+    refetchInterval: 15000,
+    queryFn: ({ signal }) => apiRequest<Record<string, boolean>>("/panel/controls", { signal }),
+  });
+  const toggle = useMutation({
+    mutationFn: (body: { target: string; paused: boolean }) =>
+      apiRequest<Record<string, boolean>>("/panel/controls", {
+        method: "POST", body: JSON.stringify(body),
+      }),
+    onSettled: () => client.invalidateQueries({ queryKey: ["worker-controls"] }),
+  });
+  const shortlist = useQuery({
+    queryKey: ["shortlist", platform],
+    refetchInterval: 60000,
+    queryFn: ({ signal }) => apiRequest<{ destinations: {
+      destination_id: string; handle: string; timezone: string; remaining: number; daily_limit: number;
+      picks: { clip_id: string; title: string; approval: number; average: number }[];
+    }[] }>(`/panel/shortlist?platform=${encodeURIComponent(platform)}`, { signal }),
+  });
   const sessions = useQuery({
-    queryKey: ["panel-sessions"],
+    queryKey: ["panel-sessions",platform],
     refetchInterval: 30000,
     queryFn: ({ signal }) =>
-      apiRequest<{ sessions: PanelSession[]; nominated_clip_ids: string[] }>("/panel/sessions", { signal }),
+      apiRequest<{ sessions: PanelSession[]; nominated_clip_ids: string[] }>(`/panel/sessions?platform=${encodeURIComponent(platform)}&limit=100`, { signal }),
   });
   const quarantine = useQuery({
     queryKey: ["panel-quarantine"],
@@ -110,6 +131,7 @@ export default function TestCrowdPage() {
 
   const invalidateAll = () =>
     Promise.all([
+      client.invalidateQueries({ queryKey: ["shortlist"] }),
       client.invalidateQueries({ queryKey: ["panel-sessions"] }),
       client.invalidateQueries({ queryKey: ["panel-quarantine"] }),
       client.invalidateQueries({ queryKey: ["clips"] }),
@@ -122,6 +144,7 @@ export default function TestCrowdPage() {
         method: "POST",
         body: JSON.stringify({
           platform,
+          engine: "ollama",
           nomination_threshold: thresholdPct,
           min_avg_score: minAvgScore,
           auto_quarantine: autoQuarantine,
@@ -147,7 +170,7 @@ export default function TestCrowdPage() {
 
   const purgePreview = useMutation({
     mutationFn: (dryRun: boolean) =>
-      apiRequest<{ eligible_count: number; purged_count: number; reclaimed_bytes: number; dry_run: boolean }>(
+      apiRequest<{ eligible_count: number; purged_count: number; eligible_bytes: number; dry_run: boolean }>(
         "/panel/quarantine/purge",
         { method: "POST", body: JSON.stringify({ dry_run: dryRun }) },
       ),
@@ -162,10 +185,45 @@ export default function TestCrowdPage() {
       <div>
         <h1 className="text-3xl font-bold">Test Crowd Judges & 30-Day Quarantine</h1>
         <p className="mt-2 text-sm text-zinc-400">
-          Mirror each social media community (YouTube Shorts, Instagram Reels, TikTok, Facebook Reels, X, Threads) with 5 distinct panelists.
-          Nominated clips advance to publishing; clips below threshold move cleanly into the 30-day Quarantine folder and are purged after 30 days with audit tombstones.
+          Five simulated viewers judge each platform separately.
+          Local vision samples three frames and available transcript text. At least three nominations, the score threshold, rights and approval are required before publishing. Quarantine protects files for at least 30 days.
         </p>
       </div>
+
+      <section className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-5">
+        <h2 className="text-lg font-semibold">Worker controls</h2>
+        <p className="text-sm text-zinc-400">Pauses apply to new work on this host. In-flight tasks can finish. Resuming clears a pause without starting workers or granting publishing access.</p>
+        <div className="flex flex-wrap gap-2">
+          {Object.entries(controls.data ?? {}).map(([target, paused]) => (
+            <button key={target} disabled={toggle.isPending || !!controls.error}
+              className={`rounded-lg border px-3 py-2 text-sm disabled:opacity-50 ${paused ? "border-amber-600 text-amber-300" : "border-zinc-600 hover:bg-zinc-800"}`}
+              onClick={() => {
+                if (!paused || window.confirm(`Clear the pause for ${target}? Enabled workers may resume immediately.`))
+                  toggle.mutate({ target, paused: !paused });
+              }}>
+              {paused ? "Resume" : "Pause"} {target}
+            </button>
+          ))}
+        </div>
+        {controls.data?.publishing && <p role="status" className="text-amber-300">Publishing is paused across all platforms.</p>}
+        {(controls.error || toggle.error) && <p role="alert">Could not verify worker controls. Check the local backend.</p>}
+      </section>
+
+      <section className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-5">
+        <h2 className="text-lg font-semibold">Today’s shortlist · {platform}</h2>
+        <p className="text-sm text-zinc-400">Approved handoffs ranked by votes, average score and virality. One pick per source. Check spacing, rights and availability in <Link className="text-indigo-300" href="/schedule">Schedule</Link> before posting.</p>
+        {shortlist.error && <p role="alert">Shortlist unavailable.</p>}
+        {shortlist.data?.destinations.length === 0 && <p>No destination configured for this platform.</p>}
+        {shortlist.data?.destinations.map((dest) => (
+          <div key={dest.destination_id} className="space-y-2 text-sm">
+            <h3 className="font-semibold">{dest.handle} · {dest.remaining} of {dest.daily_limit} daily slots left · {dest.timezone}</h3>
+            {dest.picks.length === 0 && <p className="text-zinc-400">No additional picks for today.</p>}
+            <ol className="list-inside list-decimal">
+              {dest.picks.map((pick) => <li key={pick.clip_id}>{pick.title} · {pick.approval}% approval · {pick.average}/100</li>)}
+            </ol>
+          </div>
+        ))}
+      </section>
 
       <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900 p-5">
         <h2 className="text-lg font-semibold">Convene a Test Crowd Panel</h2>
@@ -212,7 +270,7 @@ export default function TestCrowdPage() {
                 Min approval %
                 <input
                   type="number"
-                  min={20}
+                  min={60}
                   max={100}
                   step={5}
                   value={thresholdPct}
@@ -224,7 +282,7 @@ export default function TestCrowdPage() {
                 Min avg score
                 <input
                   type="number"
-                  min={20}
+                  min={60}
                   max={95}
                   step={5}
                   value={minAvgScore}
@@ -257,7 +315,7 @@ export default function TestCrowdPage() {
 
       <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">Recent Jury Sessions & Nominations</h2>
+          <h2 className="text-lg font-semibold">Latest votes · {platform}</h2>
           <span className="text-xs text-zinc-400">
             {sessions.data?.nominated_clip_ids.length ?? 0} nominated clip(s)
           </span>
@@ -267,8 +325,8 @@ export default function TestCrowdPage() {
           <p className="text-sm text-zinc-400">No judging sessions yet. Convene a panel above to test a clip against a platform crowd.</p>
         ) : (
           <div className="space-y-4">
-            {sessions.data.sessions.map((s) => {
-              const nominated = s.effective_verdict === "nominated";
+            {[...sessions.data.sessions].sort((a,b)=>Number(b.vision_winner)-Number(a.vision_winner) || b.approval_pct-a.approval_pct || b.average_score-a.average_score).map((s) => {
+              const nominated = s.vision_winner;
               return (
                 <article key={s.id} className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-950 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -287,7 +345,7 @@ export default function TestCrowdPage() {
                           : "border-amber-700 bg-amber-950/50 text-amber-300"
                       }`}
                     >
-                      {s.effective_verdict}{s.human_override_verdict ? " (Human override)" : ""}
+                      {nominated ? "Nominated" : s.effective_verdict === "nominated" ? "Review only" : "Below threshold or vetoed"}{s.human_override_verdict ? " (Human override)" : ""}
                     </span>
                   </div>
 
@@ -322,9 +380,6 @@ export default function TestCrowdPage() {
                         castDecision.mutate({
                           sessionId: s.id,
                           body: {
-                            vote: "nominate",
-                            score: 90,
-                            critique: "Owner nominated this clip for publishing.",
                             override_verdict: "nominated",
                             override_reason: "Owner panel override: nominate",
                           },
@@ -332,7 +387,7 @@ export default function TestCrowdPage() {
                       }
                       className="rounded-lg border border-emerald-700 px-3 py-1.5 text-emerald-300 hover:bg-emerald-950/40 disabled:opacity-40"
                     >
-                      Human Override → Nominate & Restore
+                      Restore for review
                     </button>
                     <button
                       disabled={castDecision.isPending}
@@ -340,9 +395,6 @@ export default function TestCrowdPage() {
                         castDecision.mutate({
                           sessionId: s.id,
                           body: {
-                            vote: "pass",
-                            score: 40,
-                            critique: "Owner sent clip to 30-day quarantine bin.",
                             override_verdict: "quarantined",
                             override_reason: "Owner panel override: quarantine 30d",
                           },
@@ -365,7 +417,7 @@ export default function TestCrowdPage() {
           <div>
             <h2 className="text-lg font-semibold">30-Day Quarantine Folder Bin</h2>
             <p className="mt-1 text-xs text-zinc-400">
-              Clips moved to <code>storage/quarantine/</code> stay recoverable for 30 days, then are purged automatically by the daily lifecycle supervisor with audit tombstones preserved.
+              Clips moved to <code>storage/quarantine/</code> stay recoverable for at least 30 days. The cleanup worker removes eligible files only when deletion is enabled.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -381,7 +433,7 @@ export default function TestCrowdPage() {
 
         {purgePreview.data && (
           <p role="status" className="text-xs text-emerald-300">
-            Quarantine purge preview: {purgePreview.data.eligible_count} expired clip(s) past 30 days · {formatBytes(purgePreview.data.reclaimed_bytes)} reclaimable.
+            Quarantine purge preview: {purgePreview.data.eligible_count} expired clip(s) past 30 days · {formatBytes(purgePreview.data.eligible_bytes)} reclaimable.
           </p>
         )}
         {restoreClip.error && <p role="alert" className="text-xs text-red-300">{restoreClip.error.message}</p>}

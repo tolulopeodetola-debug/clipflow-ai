@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dotenv import load_dotenv
+from app.services.local_inference import VISION, local_client, local_enabled
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -86,6 +87,8 @@ class RawScoringResponse:
 def get_scoring_model() -> str:
 
     load_scoring_environment()
+    if local_enabled():
+        return VISION
 
     return (
         os.getenv("OPENAI_SCORING_MODEL", "").strip()
@@ -97,6 +100,8 @@ def get_scoring_model() -> str:
 def get_scoring_client() -> OpenAI:
 
     load_scoring_environment()
+    if local_enabled():
+        return local_client()
 
     api_key = os.getenv(
         "OPENAI_API_KEY", ""

@@ -54,10 +54,17 @@ def claim(factory, workspace, plan_id, authorize):
         when = plan.planned_at.replace(tzinfo=timezone.utc)
         if plan.status != "planned" or when > now:
             raise DeliveryBlocked("Plan is inactive or not due.")
+        from app.services.worker_controls import publishing_paused
+        if publishing_paused(db.get(Destination, plan.destination_id).platform):
+            raise DeliveryBlocked("Publishing paused by owner.")
         if authorize(db, plan) is not True:
             raise DeliveryBlocked("Specific destination authorization required.")
         from app.api.distribution import validate_handoff
-        validate_handoff(db, workspace, db.get(PublishingHandoff, plan.handoff_id), when)
+        from app.services.test_crowd_service import require_nomination
+        handoff = db.get(PublishingHandoff, plan.handoff_id)
+        path = validate_handoff(db, workspace, handoff, when)
+        require_nomination(db, workspace, handoff.clip_asset_id,
+                           db.get(Destination, plan.destination_id).platform, path)
         return _append(db, plan_id, prior, "submitting", now)
 
 

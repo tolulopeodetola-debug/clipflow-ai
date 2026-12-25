@@ -51,16 +51,17 @@ def sessions(
     if not workspace:
         return {"sessions": [], "nominated_clip_ids": []}
     rows = list_panel_sessions(db, workspace, platform=platform, limit=limit)
-    nominated = sorted({r["clip_asset_id"] for r in rows if r["effective_verdict"] == "nominated"})
+    nominated = sorted({r["clip_asset_id"] for r in rows if r["vision_winner"]})
     return {"sessions": rows, "nominated_clip_ids": nominated}
 
 
 class JudgeClipRequest(Input):
     platform: PlatformName
-    nomination_threshold: float = Field(default=60.0, ge=0.0, le=100.0)
+    nomination_threshold: float = Field(default=60.0, ge=60.0, le=100.0)
     min_avg_score: float = Field(default=65.0, ge=0.0, le=100.0)
     auto_quarantine: StrictBool = True
     use_ai: StrictBool | None = None
+    engine: Literal["ollama","heuristic","openai"] | None = None
 
 
 @router.post("/clips/{clip_id}/judge")
@@ -79,6 +80,7 @@ def judge_clip(clip_id: UUID, body: JudgeClipRequest, db: Session = Depends(get_
             min_avg_score=body.min_avg_score,
             auto_quarantine=body.auto_quarantine,
             use_ai=body.use_ai,
+            engine=body.engine,
         )
     except PanelError as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -137,7 +139,7 @@ class ManualQuarantineRequest(Input):
     reason: str = Field(min_length=1, max_length=500)
 
 
-@router.post("/quarantine/{clip_id}")
+@router.post("/quarantine/{clip_id:uuid}")
 def manual_quarantine(clip_id: UUID, body: ManualQuarantineRequest, db: Session = Depends(get_db)):
     db.execute(text("BEGIN IMMEDIATE"))
     workspace = owner(db)
@@ -178,3 +180,31 @@ def purge_expired_quarantine(body: QuarantinePurgeRequest, db: Session = Depends
     result = execute_quarantine_purge(db, workspace, dry_run=body.dry_run)
     db.commit()
     return result
+
+
+@router.get("/shortlist")
+def editorial_shortlist(platform: PlatformName, db: Session = Depends(get_db)):
+    from app.services.editorial import shortlist
+    workspace = owner(db)
+    return {"destinations": shortlist(db, workspace, platform) if workspace else []}
+
+
+class PauseRequest(Input):
+    target: str
+    paused: StrictBool
+
+
+@router.get("/controls")
+def controls():
+    from app.services.worker_controls import TARGETS, paused
+    return {target: paused(target) for target in TARGETS}
+
+
+@router.post("/controls")
+def update_control(body: PauseRequest):
+    from app.services.worker_controls import set_paused
+    try:
+        set_paused(body.target, body.paused)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, "Unable to update this worker control.") from exc
+    return controls()

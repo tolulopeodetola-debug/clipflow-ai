@@ -174,6 +174,10 @@ def claim_next_job() -> dict | None:
 
         begin_queue_transaction(db)
 
+        from app.services.worker_controls import paused
+        if paused("generation"):
+            return None
+
         running_job = db.scalar(
             select(ProcessingJob.id)
             .where(ProcessingJob.status == "running")

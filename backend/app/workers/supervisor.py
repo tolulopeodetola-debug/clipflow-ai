@@ -6,11 +6,17 @@ safe dry-run mode unless explicit --execute-* flags are supplied.
 """
 import argparse
 import json
+from pathlib import Path
 from time import monotonic, sleep
+
+from dotenv import load_dotenv
+
+load_dotenv(dotenv_path=Path(__file__).resolve().parents[2] / ".env")
 
 from app.api.operator import owner
 from app.db.init_db import init_db
 from app.db.session import SessionLocal
+from app.services.auto_sourcing_service import run_auto_sourcing
 from app.services.autopilot_cycle_service import run_autopilot_cycle
 from app.services.quarantine_service import execute_quarantine_purge
 from app.services.replenishment_service import run_replenishment
@@ -86,14 +92,21 @@ def run_supervised_pass(
             record_heartbeat(db, "delivery", status="error", cycle_ms=int((monotonic() - t0) * 1000), error=msg)
             emit_alert(db, workspace, severity="critical", category="worker_delivery", message=msg)
 
-    # 3. Lifecycle (replenishment + retention + 30-day quarantine purge) pass
+    # 3. Lifecycle (replenishment + inactivity auto-sourcing + retention + 30-day quarantine purge) pass
     t0 = monotonic()
     try:
         with factory.begin() as db:
             rf = run_replenishment(db, workspace, dry_run=not execute_refill)
             cl = execute_cleanup(db, workspace, dry_run=not execute_cleanup_flag)
             qp = execute_quarantine_purge(db, workspace, dry_run=not execute_cleanup_flag)
-            items = int(rf["enqueued"]) + int(cl["deleted_count"]) + int(qp["purged_count"])
+        asrc = run_auto_sourcing(factory, workspace, dry_run=not execute_refill)
+        with factory.begin() as db:
+            items = (
+                int(rf["enqueued"])
+                + len(asrc["run"]["acquired_video_ids"])
+                + int(cl["deleted_count"])
+                + int(qp["purged_count"])
+            )
             record_heartbeat(
                 db,
                 "lifecycle",
@@ -102,6 +115,7 @@ def run_supervised_pass(
                 items_processed=items,
                 metadata={
                     "refill_status": rf["run"]["status"],
+                    "auto_sourcing_status": asrc["run"]["status"],
                     "cleanup_events": len(cl["events"]),
                     "quarantine_purged": qp["purged_count"],
                 },
@@ -109,6 +123,7 @@ def run_supervised_pass(
         summary["lifecycle"] = {
             "status": "healthy",
             "refill_status": rf["run"]["status"],
+            "auto_sourcing_status": asrc["run"]["status"],
             "deleted_count": cl["deleted_count"],
             "quarantine_purged": qp["purged_count"],
         }

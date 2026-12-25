@@ -1,3 +1,5 @@
+CREATE INDEX ix_auto_sourcing_runs_triggered_at ON auto_sourcing_runs (triggered_at);
+CREATE INDEX ix_auto_sourcing_runs_workspace_id ON auto_sourcing_runs (workspace_id);
 CREATE INDEX ix_autopilot_event_lifecycle_created ON autopilot_events (clip_autopilot_id, created_at);
 CREATE INDEX ix_autopilot_event_type_created ON autopilot_events (event, created_at);
 CREATE INDEX ix_autopilot_policies_workspace_id ON autopilot_policies (workspace_id);
@@ -62,6 +64,39 @@ CREATE TABLE alembic_version (
 	version_num VARCHAR(32) NOT NULL, 
 	CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)
 );
+CREATE TABLE auto_sourcing_configs (
+	workspace_id VARCHAR(36) NOT NULL, 
+	enabled BOOLEAN DEFAULT 0 NOT NULL, 
+	inactivity_days INTEGER DEFAULT 3 NOT NULL, 
+	max_videos_per_run INTEGER DEFAULT 2 NOT NULL, 
+	auto_approve_youtube_download BOOLEAN DEFAULT 0 NOT NULL, 
+	auto_queue_clipping BOOLEAN DEFAULT 1 NOT NULL, 
+	auto_record_rights BOOLEAN DEFAULT 0 NOT NULL, 
+	target_platforms_json JSON NOT NULL, 
+	updated_at DATETIME NOT NULL, 
+	PRIMARY KEY (workspace_id), 
+	CONSTRAINT ck_auto_sourcing_days CHECK (inactivity_days BETWEEN 1 AND 30), 
+	CONSTRAINT ck_auto_sourcing_max_videos CHECK (max_videos_per_run BETWEEN 1 AND 10), 
+	FOREIGN KEY(workspace_id) REFERENCES workspaces (id)
+);
+CREATE TABLE auto_sourcing_runs (
+	id VARCHAR(36) NOT NULL, 
+	workspace_id VARCHAR(36) NOT NULL, 
+	triggered_at DATETIME NOT NULL, 
+	dry_run BOOLEAN DEFAULT 1 NOT NULL, 
+	forced BOOLEAN DEFAULT 0 NOT NULL, 
+	status VARCHAR(32) NOT NULL, 
+	inactivity_days INTEGER NOT NULL, 
+	last_manual_source_at DATETIME, 
+	elapsed_hours FLOAT, 
+	seed_creators_json JSON NOT NULL, 
+	discovered_videos_json JSON NOT NULL, 
+	acquired_video_ids_json JSON NOT NULL, 
+	queued_job_ids_json JSON NOT NULL, 
+	rationale VARCHAR(500) NOT NULL, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(workspace_id) REFERENCES workspaces (id)
+);
 CREATE TABLE "autopilot_events" (
 	id VARCHAR(36) NOT NULL, 
 	clip_autopilot_id VARCHAR(36) NOT NULL, 
@@ -74,12 +109,12 @@ CREATE TABLE "autopilot_events" (
 	state_version INTEGER NOT NULL, 
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	CONSTRAINT ck_autopilot_event_actor CHECK (actor IN ('human', 'automation', 'system')), 
-	CONSTRAINT ck_autopilot_event_new_state CHECK (new_state IN ('awaiting_eligibility', 'blocked', 'pending_review', 'held', 'rejected', 'approved', 'handoff_pending', 'queued')), 
-	CONSTRAINT ck_autopilot_event_previous_state CHECK (previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review', 'held', 'rejected', 'approved', 'handoff_pending', 'queued')), 
 	CONSTRAINT uq_autopilot_event_lifecycle_version UNIQUE (clip_autopilot_id, state_version), 
 	CONSTRAINT ck_autopilot_event_state_changed CHECK (previous_state != new_state), 
+	CONSTRAINT ck_autopilot_event_previous_state CHECK (previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review', 'held', 'rejected', 'approved', 'handoff_pending', 'queued')), 
 	CONSTRAINT ck_autopilot_event_state_version CHECK (state_version >= 2), 
+	CONSTRAINT ck_autopilot_event_new_state CHECK (new_state IN ('awaiting_eligibility', 'blocked', 'pending_review', 'held', 'rejected', 'approved', 'handoff_pending', 'queued')), 
+	CONSTRAINT ck_autopilot_event_actor CHECK (actor IN ('human', 'automation', 'system')), 
 	CONSTRAINT ck_autopilot_event_event CHECK (event IN ('eligibility_passed', 'eligibility_failed', 'reevaluate', 'human_hold', 'human_release', 'human_release_approved', 'human_reject', 'human_reopen', 'human_approve', 'automatic_approve', 'request_handoff', 'handoff_completed', 'handoff_cancelled')), 
 	CONSTRAINT ck_autopilot_event_transition CHECK ((event = 'eligibility_passed' AND actor = 'system' AND previous_state IN ('awaiting_eligibility', 'blocked') AND new_state = 'pending_review') OR (event = 'eligibility_failed' AND actor = 'system' AND previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review') AND new_state = 'blocked') OR (event = 'reevaluate' AND actor = 'system' AND previous_state IN ('blocked') AND new_state = 'awaiting_eligibility') OR (event = 'human_hold' AND actor = 'human' AND previous_state IN ('approved', 'awaiting_eligibility', 'blocked', 'handoff_pending', 'pending_review') AND new_state = 'held') OR (event = 'human_release' AND actor = 'human' AND previous_state IN ('held') AND new_state = 'awaiting_eligibility') OR (event = 'human_reject' AND actor = 'human' AND previous_state IN ('awaiting_eligibility', 'blocked', 'held', 'pending_review') AND new_state = 'rejected') OR (event = 'human_reopen' AND actor = 'human' AND previous_state IN ('approved', 'handoff_pending', 'rejected') AND new_state = 'awaiting_eligibility') OR (event = 'human_approve' AND actor = 'human' AND previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review') AND new_state = 'approved') OR (event = 'automatic_approve' AND actor = 'automation' AND previous_state IN ('pending_review') AND new_state = 'approved') OR (event = 'request_handoff' AND actor = 'system' AND previous_state IN ('approved') AND new_state = 'handoff_pending') OR (event = 'handoff_completed' AND actor = 'system' AND previous_state IN ('handoff_pending', 'queued') AND new_state = 'queued') OR (event = 'handoff_cancelled' AND actor = 'system' AND previous_state IN ('handoff_pending') AND new_state = 'approved') OR (event = 'human_release_approved' AND actor = 'human' AND previous_state IN ('held') AND new_state = 'approved')), 
 	FOREIGN KEY(clip_autopilot_id) REFERENCES clip_autopilots (id) ON DELETE CASCADE
@@ -434,7 +469,7 @@ CREATE TABLE panel_sessions (
 	human_override_reason VARCHAR(500), 
 	human_override_at DATETIME, 
 	summary VARCHAR(500) NOT NULL, 
-	created_at DATETIME NOT NULL, 
+	created_at DATETIME NOT NULL, vision_model VARCHAR(100), media_sha256 VARCHAR(64), 
 	PRIMARY KEY (id), 
 	CONSTRAINT ck_panel_judge_mode CHECK (judge_mode IN ('openai_ai','heuristic_local','hybrid')), 
 	CONSTRAINT ck_panel_verdict CHECK (verdict IN ('nominated','quarantined')), 

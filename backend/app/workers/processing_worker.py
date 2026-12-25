@@ -7,6 +7,11 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
+from dotenv import load_dotenv
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+load_dotenv(dotenv_path=BACKEND_DIR / ".env")
+
 from app.db.init_db import init_db
 from app.db.session import engine
 
@@ -21,8 +26,6 @@ from app.services.pipeline_service import execute_pipeline
 
 
 logger = logging.getLogger(__name__)
-
-BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 LOCK_PATH = (
     BACKEND_DIR

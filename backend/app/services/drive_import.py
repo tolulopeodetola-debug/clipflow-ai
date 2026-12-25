@@ -123,10 +123,13 @@ def duplicate(db, workspace, digest):
                      SourceEntry.identity == "sha256:" + digest, SourceEntry.method == "upload"))
 
 
-def save(db, workspace, entry_id, file_id, info, size, digest, path, duration):
+def save(db, workspace, entry_id, file_id, info, size, digest, path, duration, *, source_identity=None, provider="drive"):
+
     db.execute(text("BEGIN IMMEDIATE"))
-    row = pending(db, workspace, entry_id)
-    if row.identity != "drive:" + file_id or duplicate(db, workspace, digest):
+    row = db.scalar(select(SourceEntry).where(SourceEntry.id == entry_id,
+        SourceEntry.workspace_id == workspace).execution_options(populate_existing=True))
+    if (not row or row.status != "blocked" or row.video_id
+            or row.identity != (source_identity or "drive:" + file_id) or duplicate(db, workspace, digest)):
         raise HTTPException(409, "Source changed or already imported. Refresh the registry.")
     video_id = str(uuid4())
     mime = info["mimeType"]
@@ -134,13 +137,13 @@ def save(db, workspace, entry_id, file_id, info, size, digest, path, duration):
     target = video_service.UPLOAD_DIR / filename
     name = Path(str(info.get("name") or filename)).name[:500] or filename
     video = Video(id=video_id, workspace_id=workspace, original_filename=name, stored_filename=filename,
-                  source_type="drive", file_size_bytes=size, mime_type=mime,
+                  source_type=provider, file_size_bytes=size, mime_type=mime,
                   duration_seconds=duration, status="uploaded")
     db.add(video)
     db.flush()
     register(db, workspace, str(uuid4()), "upload", 1, "sha256:" + digest, video=video)
     row.video_id, row.status = video_id, "linked"
-    row.detail = "Imported from Drive. Verify source rights before use."
+    row.detail = f"Imported from {provider}. Verify source rights before use."
     os.link(path, target)
     try:
         db.commit()
@@ -154,10 +157,12 @@ def save(db, workspace, entry_id, file_id, info, size, digest, path, duration):
             "duration_seconds": duration, "publishing_authorized": False}
 
 
-def acquire(db, workspace, entry_id):
+def acquire(db, workspace, entry_id, *, media_id=None, source_identity=None):
     if not configured():
         raise HTTPException(503, "Drive import is disabled or requires server authorization.")
-    file_id = pending(db, workspace, entry_id).identity.split(":")[1]
+    file_id = media_id or pending(db, workspace, entry_id).identity.split(":")[1]
+    if not re.fullmatch(r"[A-Za-z0-9_-]{10,200}", file_id):
+        raise HTTPException(422, "Invalid Drive file ID.")
     db.rollback()  # No database locks during provider access.
     url = "https://www.googleapis.com/drive/v3/files/" + file_id
     root = video_service.UPLOAD_DIR / ".drive-staging"
@@ -176,7 +181,7 @@ def acquire(db, workspace, entry_id):
                 db.rollback()
                 path = root / f"{entry_id}-{digest}.part"
                 transfer(client, url, path, size, digest)
-            return save(db, workspace, entry_id, file_id, info, size, digest, path, probe(path))
+            return save(db, workspace, entry_id, file_id, info, size, digest, path, probe(path), source_identity=source_identity)
     except BlockingIOError:
         raise HTTPException(409, "An import of this source is already running.") from None
     except (httpx.HTTPError, KeyError, ValueError, TypeError, OSError):

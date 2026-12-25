@@ -819,9 +819,27 @@ class TestAutopilotReadinessIntegration(unittest.TestCase):
         slot = Slot(destination_id=account["id"], handoff_id=handoff["id"],
                     planned_at=datetime.now(timezone.utc) + timedelta(hours=1))
         pid = plan(slot, self.db)["id"]
+        from isolated_data import seed_panel
+        from app.services import autopilot_media_validation
+        seed_panel(self.db,self.workspace.id,self.clip,
+                   autopilot_media_validation.BACKEND_DIR/self.clip.clip_path,platform)
         self.db.get(ExportPlan, pid).planned_at = datetime.now(timezone.utc)
         self.db.commit()
         return sessionmaker(self.engine), self.workspace.id, pid
+
+    def test_owner_pause_blocks_new_submission_before_authorization(self):
+        from tempfile import TemporaryDirectory
+        from app.services import worker_controls
+        from app.services.delivery_journal import claim, DeliveryBlocked, latest
+        args = self.due_plan()
+        with TemporaryDirectory() as directory, patch.object(worker_controls, "ROOT", Path(directory).resolve() / "controls"):
+            for target in ("X", "publishing"):
+                worker_controls.set_paused(target, True)
+                with self.assertRaisesRegex(DeliveryBlocked, "paused"):
+                    claim(*args, lambda db, plan: self.fail("authorization reached"))
+                self.assertIsNone(latest(self.db, args[2]))
+                worker_controls.set_paused(target, False)
+            self.assertEqual(claim(*args, lambda db, plan: True)["state"], "submitting")
 
     def test_delivery_restart_and_receipt_identity(self):
         from app.services.delivery_journal import claim, record, DeliveryBlocked

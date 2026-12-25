@@ -9,10 +9,10 @@ import hashlib
 from pathlib import Path
 import shutil
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from app.models import (
-    Candidate,
+    Candidate, ClipAutopilot, PanelSession,
     CleanupEvent,
     ClipAsset,
     ProcessingJob,
@@ -44,10 +44,46 @@ def _as_utc(value: datetime) -> datetime:
 
 def _safe_resolve(raw_path: str, storage_dir: Path, backend_dir: Path) -> Path:
     p = Path(raw_path)
-    target = (p if p.is_absolute() else backend_dir / p).resolve()
-    if not target.is_relative_to(storage_dir.resolve()):
-        raise QuarantineError("Media path escapes workspace storage.")
+    raw = p if p.is_absolute() else backend_dir / p
+    target = raw.resolve()
+    if raw != target or not target.is_relative_to(storage_dir.resolve()):
+        raise QuarantineError("Unsafe storage path or symlink.")
     return target
+
+
+def _move(db, source, destination):
+    if destination.exists() or destination.is_symlink():
+        raise QuarantineError("Destination already exists. No file was overwritten.")
+    shutil.move(str(source),str(destination))
+    db.info.setdefault("clipflow_moves",[]).append((source,destination))
+    if not db.info.get("clipflow_move_hooks"):
+        db.info["clipflow_move_hooks"] = True
+        event.listen(db,"after_rollback",_undo_moves)
+        event.listen(db,"after_commit",_forget_moves)
+
+
+def _undo_moves(db):
+    for source,destination in reversed(db.info.pop("clipflow_moves",[])):
+        if destination.is_file() and not source.exists():
+            source.parent.mkdir(parents=True,exist_ok=True)
+            shutil.move(str(destination),str(source))
+
+
+def _forget_moves(db):
+    db.info.pop("clipflow_moves",None)
+
+
+def protected(db, workspace, clip):
+    if clip.review_status == "approved" or db.scalar(select(ClipAutopilot.id).where(
+            ClipAutopilot.clip_asset_id==clip.id, ClipAutopilot.human_hold_active.is_(True))):
+        return True
+    latest = set()
+    for row in db.scalars(select(PanelSession).where(PanelSession.workspace_id==workspace,
+            PanelSession.clip_asset_id==clip.id).order_by(PanelSession.created_at.desc(),PanelSession.id.desc())):
+        if row.platform not in latest and (row.human_override_verdict or row.verdict) == "nominated":
+            return True
+        latest.add(row.platform)
+    return False
 
 
 def _sha256(path: Path) -> str:
@@ -112,6 +148,8 @@ def quarantine_clip(
 
     clip, video = _clip_video(db, workspace, clip_id)
 
+    if protected(db,workspace,clip):
+        raise QuarantineError("An approval, hold or another platform nomination protects this clip.")
     # Protect pinned sources and clips with durable publishing handoffs
     pin = db.get(SourceProtection, video.id)
     if pin and pin.pinned:
@@ -129,18 +167,23 @@ def quarantine_clip(
         return serialize_quarantine(existing, clip_title=clip.title, now=now)
 
     src_mp4 = _safe_resolve(clip.clip_path, storage_dir, backend_dir)
-    if not src_mp4.is_file() or src_mp4.is_symlink():
+    if (not src_mp4.is_relative_to(storage_dir/"processing_results") or src_mp4.suffix != ".mp4"
+            or not src_mp4.is_file() or src_mp4.is_symlink()):
         raise QuarantineError("Clip MP4 file is unavailable on disk.")
 
     q_dir = (storage_dir / "quarantine" / clip.id).resolve()
-    if not q_dir.is_relative_to(storage_dir):
+    if q_dir != storage_dir/"quarantine"/clip.id:
         raise QuarantineError("Invalid quarantine destination.")
     q_dir.mkdir(parents=True, exist_ok=True)
 
     dst_mp4 = q_dir / src_mp4.name
     digest = _sha256(src_mp4)
     size_bytes = src_mp4.stat().st_size
-    shutil.move(str(src_mp4), str(dst_mp4))
+    if clip.caption_path:
+        caption = _safe_resolve(clip.caption_path, storage_dir, backend_dir)
+        if caption.parent != src_mp4.parent or caption.suffix != ".ass" or (q_dir/caption.name).exists():
+            raise QuarantineError("Invalid or conflicting caption path.")
+    _move(db, src_mp4, dst_mp4)
 
     orig_caption = clip.caption_path
     q_caption_rel = None
@@ -148,7 +191,7 @@ def quarantine_clip(
         src_ass = _safe_resolve(orig_caption, storage_dir, backend_dir)
         if src_ass.is_file() and not src_ass.is_symlink():
             dst_ass = q_dir / src_ass.name
-            shutil.move(str(src_ass), str(dst_ass))
+            _move(db, src_ass, dst_ass)
             q_caption_rel = str(dst_ass.relative_to(backend_dir))
 
     orig_clip_rel = clip.clip_path
@@ -215,14 +258,17 @@ def restore_quarantined_clip(
     if not q_mp4.is_file() or q_mp4.is_symlink():
         raise QuarantineError("Quarantined media file is missing on disk.")
     orig_mp4.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(q_mp4), str(orig_mp4))
+    if (q_mp4.parent != storage_dir/"quarantine"/clip.id or _sha256(q_mp4)!=record.sha256
+            or not orig_mp4.is_relative_to(storage_dir/"processing_results")):
+        raise QuarantineError("Quarantine file failed integrity checks.")
+    _move(db,q_mp4,orig_mp4)
 
     if record.quarantine_caption_path and record.original_caption_path:
         q_ass = _safe_resolve(record.quarantine_caption_path, storage_dir, backend_dir)
         orig_ass = _safe_resolve(record.original_caption_path, storage_dir, backend_dir)
         if q_ass.is_file() and not q_ass.is_symlink():
             orig_ass.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(q_ass), str(orig_ass))
+            _move(db,q_ass,orig_ass)
         clip.caption_path = record.original_caption_path
 
     # Remove empty quarantine clip directory if clean
@@ -287,14 +333,26 @@ def execute_quarantine_purge(
     reclaimed_bytes = 0
 
     for record, clip, video in rows:
-        if now < _as_utc(record.delete_after_at):
+        if (protected(db,workspace,clip) or clip.review_status!="rejected"
+                or clip.clip_path != record.quarantine_clip_path or video.workspace_id!=workspace
+                or db.scalar(select(PublishingHandoff.id).where(PublishingHandoff.clip_asset_id==clip.id))):
+            continue
+        if now < max(_as_utc(record.delete_after_at),_as_utc(record.quarantined_at)+timedelta(days=30)):
             continue
         pin = db.get(SourceProtection, video.id)
         if pin and pin.pinned:
             continue
 
         q_mp4 = _safe_resolve(record.quarantine_clip_path, storage_dir, backend_dir)
+        if q_mp4.parent != storage_dir/"quarantine"/clip.id or q_mp4.suffix!=".mp4":
+            continue
+        if record.quarantine_caption_path:
+            caption = _safe_resolve(record.quarantine_caption_path,storage_dir,backend_dir)
+            if caption.parent != q_mp4.parent or caption.suffix != ".ass" or clip.caption_path != record.quarantine_caption_path:
+                continue
         exists = q_mp4.is_file() and not q_mp4.is_symlink()
+        if not exists or not record.sha256 or _sha256(q_mp4)!=record.sha256:
+            continue
         size = q_mp4.stat().st_size if exists else record.file_size_bytes
 
         item = {
@@ -353,5 +411,6 @@ def execute_quarantine_purge(
         "eligible_count": len(eligible),
         "purged_count": purged_count,
         "reclaimed_bytes": reclaimed_bytes,
+        "eligible_bytes": sum(item["file_size_bytes"] for item in eligible),
         "items": eligible,
     }

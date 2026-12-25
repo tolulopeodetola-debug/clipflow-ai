@@ -6,6 +6,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import HTTPException
 from openai import OpenAI
+from app.services.local_inference import VISION, local_client, local_enabled
 
 load_dotenv()
 
@@ -19,6 +20,8 @@ _model = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
 
 
 def get_client():
+    if local_enabled():
+        return local_client()
     api_key = os.getenv("OPENAI_API_KEY")
 
     if not api_key:
@@ -202,7 +205,7 @@ TIMESTAMPED TRANSCRIPT:
         client = get_client()
 
         response = client.chat.completions.create(
-            model=_model,
+            model=VISION if local_enabled() else _model,
             messages=[
                 {
                     "role": "system",
@@ -255,7 +258,7 @@ TIMESTAMPED TRANSCRIPT:
         result = {
             "video_id": video_id,
             "video_duration_seconds": round(video_duration, 2),
-            "model": _model,
+            "model": VISION if local_enabled() else _model,
             "candidate_count": len(candidates),
             "candidates": candidates,
             "status": "moments_detected",

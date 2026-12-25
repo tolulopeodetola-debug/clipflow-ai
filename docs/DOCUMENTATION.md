@@ -1,8 +1,14 @@
 # ClipFlow AI — Comprehensive V1 Documentation & Operations Runbook
 
-> **Version:** V1.1 Production-Hardened Baseline (Schema Revision `0017`, 93 OpenAPI paths, 30 application tables, 12 Next.js routes)
+[Import videos from links or Excel](Imports.md)
+
+[Review automation, shortlist, worker controls and verified feedback](Automation.md)
+
+[Current local panel architecture, delivery requirements and quarantine lifecycle](Panel-audit.md)
+
+> **Version:** V1.1 local verification build (Schema Revision `0019`, 99 OpenAPI paths, 32 application tables, 12 Next.js routes)
 > **Updated:** 24 December 2026
-> **Scope:** Single-owner autonomous short-form video production and distribution workspace (`R01–R13`, `B00–B12`).
+> **Scope:** Single-owner autonomous short-form video production and distribution workspace (`R01–R13`, `B00–B12`, Test Crowd, 30-Day Quarantine, Comma/Excel YouTube Import, and 3-Day Inactivity YouTube Auto-Sourcing).
 
 ---
 
@@ -103,6 +109,8 @@ All workers default to safe dry-run / non-destructive operation unless explicit 
 | `0015` | `destination_connections` | Non-secret provider connection state, external account IDs, Keychain refs, scopes, and brand handles |
 | `0016` | `worker_heartbeats`, `operational_alerts` | Live per-worker heartbeat monitoring (`processing`, `autopilot`, `delivery`, `lifecycle`, `supervisor`) and operator alert history with optional HTTPS webhook notifications |
 | `0017` | `panel_sessions`, `panel_votes`, `quarantined_clips` | Platform-specific 5-judge test crowd sessions, individual votes/human overrides, and 30-day Quarantine Bin tracking (`storage/quarantine/`) |
+| `0018` | `panel_sessions` adds `vision_model` and `media_sha256` | Local vision review provenance and delivery checks |
+| `0019` | `auto_sourcing_configs`, `auto_sourcing_runs` | Inactivity-triggered YouTube creator auto-sourcing (default 3 days / 1–30 days configurable), zero-API-key RSS/yt-dlp discovery, deduplication, and audit history |
 
 Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `docs/orm.sql`.
 

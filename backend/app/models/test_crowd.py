@@ -28,6 +28,8 @@ class PanelSession(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
     clip_asset_id: Mapped[str] = mapped_column(ForeignKey("clip_assets.id"), index=True)
+    vision_model: Mapped[str | None] = mapped_column(String(100))
+    media_sha256: Mapped[str | None] = mapped_column(String(64))
     platform: Mapped[str] = mapped_column(String(32))
     judge_mode: Mapped[str] = mapped_column(String(24), default="heuristic_local")
     panel_size: Mapped[int] = mapped_column(Integer, default=5)

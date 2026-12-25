@@ -5,10 +5,16 @@ flags are required to enqueue jobs or delete expired verified artifacts.
 """
 import argparse
 import json
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv(dotenv_path=Path(__file__).resolve().parents[2] / ".env")
 
 from app.api.operator import owner
 from app.db.init_db import init_db
 from app.db.session import SessionLocal
+from app.services.auto_sourcing_service import run_auto_sourcing
 from app.services.quarantine_service import execute_quarantine_purge
 from app.services.replenishment_service import run_replenishment
 from app.services.retention_service import execute_cleanup
@@ -37,7 +43,13 @@ def main():
         refill_result = run_replenishment(db, workspace, dry_run=not args.execute_refill)
         cleanup_result = execute_cleanup(db, workspace, dry_run=not args.execute_cleanup)
         quarantine_result = execute_quarantine_purge(db, workspace, dry_run=not args.execute_cleanup)
-    print(json.dumps({"refill": refill_result, "cleanup": cleanup_result, "quarantine_purge": quarantine_result}, default=str))
+    auto_sourcing_result = run_auto_sourcing(SessionLocal, workspace, dry_run=not args.execute_refill)
+    print(json.dumps({
+        "refill": refill_result,
+        "auto_sourcing": auto_sourcing_result,
+        "cleanup": cleanup_result,
+        "quarantine_purge": quarantine_result,
+    }, default=str))
 
 
 if __name__ == "__main__":

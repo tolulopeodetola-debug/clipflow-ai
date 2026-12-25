@@ -1,5 +1,11 @@
 # Architecture and contracts · 2026-12-24
 
+[Import videos from links or Excel](Imports.md)
+
+[Review automation, shortlist, worker controls and verified feedback](Automation.md)
+
+[Current local panel architecture, delivery requirements and quarantine lifecycle](Panel-audit.md)
+
 ## Runtime
 
 The Next.js 16 App Router and React 19 client use TanStack Query, fetch helpers in frontend/src/lib/api and clip-specific clients in components/clips. Tailwind, Base UI and Lucide supply presentation. package-lock.json pins the npm graph. src/config/app.ts defines browser endpoints. src/config/navigation.ts exposes all eleven V1 routes. External workflows and storage controls are limited as documented in README.md.
@@ -13,7 +19,7 @@ FastAPI app/main.py registers routers, loopback CORS, startup schema checks and 
 
 ## Database
 
-[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0017. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
+[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0018. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
 
 | Revisions | Tables and responsibility |
 |---|---|
@@ -30,10 +36,11 @@ FastAPI app/main.py registers routers, loopback CORS, startup schema checks and 
 | 0015 | destination_connections stores non-secret per-destination connection state, external account IDs, opaque credential refs, scopes and optional brand_handle. |
 | 0016 | worker_heartbeats tracks live worker status/latency/errors and operational_alerts stores workspace alerts with optional HTTPS webhook notifications. |
 | 0017 | panel_sessions and panel_votes store 5-judge platform test-crowd evaluations and human overrides; quarantined_clips tracks 30-day quarantined media in storage/quarantine/ with restore and tombstone purge. |
+| 0018 | panel_sessions adds vision_model and media_sha256 |
 
 ## HTTP surface
 
-[OpenAPI](openapi.json) lists all 93 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
+[OpenAPI](openapi.json) lists all 96 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
 
 | Group | Operations |
 |---|---|
@@ -45,6 +52,7 @@ The middleware returns 409 for direct POST extraction, transcription, moment det
 
 | Prefix under /api/v1 | Operations |
 |---|---|
+| panel | Platform votes, restore and purge preview, destination shortlist and host-local worker pauses |
 | operator | Paginated autopilot state, guarded policy changes, hold and release, dry-run eligibility and handoff checks, source rights verification, append and revocation |
 | sources | Register normalized links, parse bounded spreadsheets, filter the registry, rank niches from verified metrics/trend notes and attach a local upload. Registration dates are filtered in UTC. The importer never fetches a pasted URL. An opt-in metadata endpoint queries fixed YouTube API hosts on explicit confirmation. Drive status and confirmed file acquisition use separate routes. Local similarity checks are read-only. |
 | distribution | Destination profiles, credential readiness status, six-platform capability matrix, Keychain-backed account connect/disconnect, brand handle bindings, manual calendar, universal six-platform local preflight, guarded live publish/reconcile/sync-metrics endpoints (behind `CLIPFLOW_LIVE_PUBLISHING_ENABLED=1`), delivery journal timelines and verified-snapshot slot recommendations. Planning rechecks handoff identity, media, policy and rights at current and planned times. SQLite immediate transactions serialize changes. An updated timestamp protects rescheduling and cancellation. Download repeats the checks. |

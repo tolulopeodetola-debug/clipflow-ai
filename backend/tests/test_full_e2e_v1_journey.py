@@ -191,6 +191,9 @@ class FullV1NorthStarJourneyTests(unittest.TestCase):
         self.assertEqual(conn.status, "connected")
         self.assertNotIn("secret-x-token", str(conn.credential_ref or ""))
 
+        from isolated_data import seed_panel
+        seed_panel(self.db,self.workspace_id,clip,clip_file,"X")
+        self.db.commit()
         # 3. Live dispatch is blocked while CLIPFLOW_LIVE_PUBLISHING_ENABLED=0
         with patch.dict(os.environ, {"CLIPFLOW_LIVE_PUBLISHING_ENABLED": "0"}):
             with self.assertRaises(DeliveryBlocked):

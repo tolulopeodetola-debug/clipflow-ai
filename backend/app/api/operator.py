@@ -228,3 +228,28 @@ def update_review(body: ReviewSettings, db: Session = Depends(get_db)):
     policy.configuration = config
     db.commit()
     return {"enabled": False, "publishing_authorized": False}
+
+
+class AutopilotRunBody(Input):
+    dry_run: StrictBool = True
+    limit: int = Field(default=20, ge=1, le=50, strict=True)
+
+
+@router.post("/autopilot/run")
+def trigger_autopilot_cycle(body: AutopilotRunBody, db: Session = Depends(get_db)):
+    from sqlalchemy.orm import sessionmaker
+    from app.services.autopilot_cycle_service import run_autopilot_cycle
+
+    workspace = owner(db)
+    if not workspace:
+        raise HTTPException(404, "Workspace not found.")
+    factory = sessionmaker(db.get_bind(), autoflush=False)
+    report = run_autopilot_cycle(
+        limit=body.limit,
+        dry_run=body.dry_run,
+        session_factory=factory,
+    )
+    return report.to_dict() if hasattr(report, "to_dict") else {
+        "dry_run": body.dry_run,
+        "processed_count": int(getattr(report, "processed_count", 0) or 0),
+    }

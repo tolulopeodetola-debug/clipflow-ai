@@ -109,3 +109,18 @@ class DriveImportTests(unittest.TestCase):
         self.body = self.payload
         self.assertEqual(self.acquire().status_code,422)
         self.assertEqual(len(self.db.scalars(select(Video)).all()),1)
+
+    def test_paired_drive_import_retains_social_reference(self):
+        import json
+        from app.models import SourceEntry
+        path = self.root / "paired.mp4"
+        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=size=160x90:duration=1",
+                        "-c:v","libx264",str(path)], check=True)
+        self.body = self.payload = path.read_bytes()
+        result = self.api.post(BASE + "/acquire", headers={"X-ClipFlow-Import":"authorized"},
+            data={"links":"https://youtu.be/7yUMVCDYZXs\thttps://drive.google.com/file/d/"+FILE+"/view"})
+        row = json.loads(result.text)
+        self.assertEqual(row["status"],"linked",row)
+        source = self.db.scalar(select(SourceEntry).where(SourceEntry.identity=="youtube:7yUMVCDYZXs"))
+        self.assertEqual(source.video_id,row["video_id"])
+        self.assertFalse(row["publishing_authorized"])

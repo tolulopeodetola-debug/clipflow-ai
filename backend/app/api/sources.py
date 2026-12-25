@@ -1,3 +1,8 @@
+import json
+from fastapi import Form, Header
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import sessionmaker
+from app.services.link_import import import_row
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 from uuid import UUID, uuid4
@@ -14,7 +19,14 @@ from app.api.operator import owner, source, utc
 from app.db.session import get_db
 from app.models import SourceEntry, SourceObservation
 from app.services import source_observations as observations_service
-from app.services.source_registry import MAX_BYTES, MAX_ROWS, register, spreadsheet
+from app.services.source_registry import (
+    MAX_BYTES,
+    MAX_ROWS,
+    parse_link_list,
+    parse_link_rows,
+    register,
+    spreadsheet,
+)
 from app.services.video_service import get_default_workspace
 
 router = APIRouter(prefix="/api/v1/sources", tags=["Source registry"])
@@ -45,8 +57,11 @@ def batch(db, method, rows):
 
 @router.post("/links")
 def import_links(body: Links, db: Session = Depends(get_db)):
+    expanded = parse_link_list(body.links)
+    if not 1 <= len(expanded) <= MAX_ROWS:
+        raise HTTPException(422, f"Provide between 1 and {MAX_ROWS} links.")
     return batch(db, "paste", [(i, link, body.creator.strip(), body.niche.strip())
-                                for i, link in enumerate(body.links, 1)])
+                                for i, link in enumerate(expanded, 1)])
 
 
 @router.post("/excel")
@@ -293,3 +308,114 @@ def niche_ranking(db: Session = Depends(get_db)):
         reverse=True,
     )
     return {"as_of": utc(now), "niches": rows}
+
+
+@router.post("/acquire", response_class=StreamingResponse,
+             responses={200: {"content": {"application/x-ndjson": {}}}})
+def acquire_sources(links: str = Form(""), creator: str = Form(""), niche: str = Form(""),
+                    file: UploadFile | None = None, queue: bool = Form(False),
+                    youtube_approved: bool = Form(False), auto_rights: bool = Form(False),
+                    permission: str = Header("", alias="X-ClipFlow-Import"), db: Session = Depends(get_db)):
+    """One row per line or comma-separated links, optional tab-separated media URL, or Excel columns A through D."""
+    if permission != "authorized":
+        raise HTTPException(403, "Confirm permission to retrieve the selected files.")
+    if bool(file) == bool(links.strip()):
+        raise HTTPException(422, "Choose pasted links or one workbook.")
+    if file:
+        try:
+            rows = spreadsheet(file.file.read(MAX_BYTES + 1), media=True)
+        except (ValueError, ParseError, KeyError, RuntimeError, BadZipFile, EOFError, OSError):
+            raise HTTPException(422, "Choose a valid .xlsx file with up to 500 rows and 2 MB.") from None
+        finally:
+            file.file.close()
+    else:
+        rows = parse_link_rows(links, creator, niche)
+        if not 1 <= len(rows) <= MAX_ROWS or len(links.encode()) > MAX_BYTES:
+            raise HTTPException(422, "Use up to 500 links and 2 MB.")
+    db.execute(text("BEGIN IMMEDIATE"))
+    workspace = get_default_workspace(db).id
+    db.commit()
+    factory = sessionmaker(db.get_bind(), autoflush=False)
+    batch_id = str(uuid4())
+    method = "excel" if file else "paste"
+
+    def results():
+        for row in rows:
+            try:
+                with factory() as session:
+                    result = import_row(
+                        session,
+                        workspace,
+                        batch_id,
+                        method,
+                        row,
+                        queue,
+                        youtube_approved=youtube_approved,
+                        auto_rights=auto_rights,
+                    )
+            except HTTPException as exc:
+                result = dict(status="failed", detail=exc.detail)
+            except Exception:
+                result = dict(status="failed", detail="Import interrupted. Check the library before retrying.")
+            yield json.dumps(dict(result, row=row[0], total=len(rows), publishing_authorized=False)) + "\n"
+
+    return StreamingResponse(results(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+class AutoSourcingConfigBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    enabled: StrictBool | None = None
+    inactivity_days: int | None = Field(default=None, ge=1, le=30, strict=True)
+    max_videos_per_run: int | None = Field(default=None, ge=1, le=10, strict=True)
+    auto_approve_youtube_download: StrictBool | None = None
+    auto_queue_clipping: StrictBool | None = None
+    auto_record_rights: StrictBool | None = None
+    target_platforms: list[str] | None = Field(default=None, max_length=6)
+
+
+class AutoSourcingRunBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dry_run: StrictBool = True
+    force_run: StrictBool = False
+
+
+@router.get("/auto-sourcing")
+def auto_sourcing_status(discover: bool = Query(False), db: Session = Depends(get_db)):
+    from app.services.auto_sourcing_service import evaluate_auto_sourcing
+
+    workspace = owner(db)
+    if not workspace:
+        workspace = get_default_workspace(db).id
+        db.commit()
+    return evaluate_auto_sourcing(db, workspace, discover=discover)
+
+
+@router.put("/auto-sourcing")
+def auto_sourcing_update(body: AutoSourcingConfigBody, db: Session = Depends(get_db)):
+    from app.services.auto_sourcing_service import serialize_config, update_config
+
+    db.execute(text("BEGIN IMMEDIATE"))
+    workspace = get_default_workspace(db).id
+    record = update_config(db, workspace, **body.model_dump())
+    result = serialize_config(record)
+    db.commit()
+    return result
+
+
+@router.post("/auto-sourcing/run")
+def auto_sourcing_trigger(body: AutoSourcingRunBody, db: Session = Depends(get_db)):
+    from app.services.auto_sourcing_service import run_auto_sourcing
+
+    workspace = owner(db)
+    if not workspace:
+        db.execute(text("BEGIN IMMEDIATE"))
+        workspace = get_default_workspace(db).id
+        db.commit()
+    factory = sessionmaker(db.get_bind(), autoflush=False)
+    return run_auto_sourcing(
+        factory,
+        workspace,
+        dry_run=body.dry_run,
+        force_run=body.force_run,
+    )

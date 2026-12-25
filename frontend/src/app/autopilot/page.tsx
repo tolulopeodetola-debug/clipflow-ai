@@ -91,6 +91,13 @@ export default function Autopilot() {
     })}),
     onSettled: () => client.invalidateQueries({queryKey:["operator"]}),
   });
+  const runCycle = useMutation({
+    mutationFn: (dryRun: boolean) => apiRequest<{processed_count?: number}>("/operator/autopilot/run", {
+      method: "POST",
+      body: JSON.stringify({dry_run: dryRun, limit: 20}),
+    }),
+    onSettled: () => Promise.all(["operator", "distribution"].map(k => client.invalidateQueries({queryKey: [k]}))),
+  });
   if (query.isError) return <div role="alert">{query.error.message} <button className={button} onClick={() => query.refetch()}>Retry</button></div>;
   if (!query.data) return <p>Loading automation policy…</p>;
   return <div className="space-y-6">
@@ -99,12 +106,25 @@ export default function Autopilot() {
       <div className="space-y-2">
         <h2 className="font-semibold">{!policy ? "No policy configured" : config?.enabled ? "Policy enabled" : "Automation paused"}</h2>
         {config && <p className="text-sm text-zinc-300">Policy v{policy?.version} · {config.review.maximum_review_minutes} min maximum review · Automatic approval {config.automatic_approval_enabled ? "on" : "off"} · Internal queue {config.automatic_queue_handoff_enabled ? "on" : "off"}</p>}
-        <p className="text-sm text-zinc-400">The worker runs separately. Pausing blocks new approvals and handoffs. External publishing is off.</p>
+        <p className="text-sm text-zinc-400">Run an autopilot pass to hand off approved clips into the Schedule publishing queue.</p>
       </div>
-      <button className={button + " bg-indigo-600"} disabled={change.isPending} onClick={() => {
-        if (!policy || config?.enabled || window.confirm("Allow the worker to approve and queue eligible clips under this policy?")) change.mutate();
-      }}>{!policy ? "Create paused policy" : config?.enabled ? "Pause automation" : "Enable automation"}</button>
+      <div className="flex flex-wrap gap-2">
+        {policy && config?.enabled && (
+          <button
+            className={button}
+            disabled={runCycle.isPending}
+            onClick={() => runCycle.mutate(false)}
+          >
+            {runCycle.isPending ? "Running cycle…" : "Run handoff cycle now"}
+          </button>
+        )}
+        <button className={button + " bg-indigo-600"} disabled={change.isPending} onClick={() => {
+          if (!policy || config?.enabled || window.confirm("Allow the worker to approve and queue eligible clips under this policy?")) change.mutate();
+        }}>{!policy ? "Create paused policy" : config?.enabled ? "Pause automation" : "Enable automation"}</button>
+      </div>
       {change.error && <p role="alert">{change.error.message}</p>}
+      {runCycle.error && <p role="alert" className="text-sm text-red-300">{runCycle.error.message}</p>}
+      {runCycle.data && <p role="status" className="text-sm text-emerald-300">Autopilot cycle complete ({runCycle.data.processed_count ?? 0} clips evaluated). Check Schedule to publish handed-off clips.</p>}
     </section>
     {policy && !config?.enabled && <ReviewEditor key={policy.updated_at} policy={policy}/>}
     <section className="rounded-xl border border-zinc-800 bg-zinc-900">

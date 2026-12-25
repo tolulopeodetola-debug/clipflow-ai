@@ -1,4 +1,4 @@
-"""Hybrid Test-Crowd Judge Panel Engine (AI personas + heuristic fallback + human overrides).
+"""Local vision panels with explicit legacy review modes and human overrides.
 
 Simulates platform-native social communities (YT Shorts, IG Reels, TikTok, FB Reels,
 X, Threads) voting independently to nominate winning clips and automatically sending
@@ -9,7 +9,10 @@ import json
 import os
 from statistics import mean
 
-from sqlalchemy import select
+from sqlalchemy import func, select, text
+import httpx
+import subprocess
+from app.services import local_inference, quarantine_service
 
 from app.models import (
     Candidate,
@@ -231,7 +234,20 @@ def _recompute_session(session: PanelSession, votes: list[PanelVote]) -> None:
     session.summary = (
         f"{session.platform} test crowd: {yes}/{len(votes)} voted to nominate "
         f"({approval_pct}% approval, avg {avg_score}/100) — "
-        + ("NOMINATED for publishing." if passed else "BELOW THRESHOLD (quarantine candidate).")
+        + ("Panel threshold met. Delivery checks still apply." if passed else "BELOW THRESHOLD (quarantine candidate).")
+    )
+
+
+def _vision_winner(session, votes):
+    judges = [v for v in votes if v.judge_type == "ai_persona"]
+    return bool(
+        session.vision_model and session.media_sha256
+        and session.human_override_verdict != "quarantined"
+        and session.verdict == "nominated"
+        and len(judges) == 5
+        and {v.persona_id for v in judges} == {p.persona_id for p in PLATFORM_PERSONAS[session.platform]}
+        and sum(v.vote == "nominate" for v in judges) * 20 >= max(60, session.nomination_threshold)
+        and mean(v.score for v in judges) >= session.min_avg_score
     )
 
 
@@ -253,7 +269,8 @@ def serialize_session(
         "clip_asset_id": session.clip_asset_id,
         "clip_title": clip_title,
         "platform": session.platform,
-        "judge_mode": session.judge_mode,
+        "judge_mode": "ollama_vision" if session.vision_model else session.judge_mode,
+        "vision_model": session.vision_model,
         "panel_size": session.panel_size,
         "nomination_threshold": session.nomination_threshold,
         "min_avg_score": session.min_avg_score,
@@ -263,6 +280,7 @@ def serialize_session(
         "average_score": session.average_score,
         "verdict": session.verdict,
         "effective_verdict": effective,
+        "vision_winner": _vision_winner(session, votes),
         "human_override_verdict": session.human_override_verdict,
         "human_override_reason": session.human_override_reason,
         "human_override_at": _utc(session.human_override_at),
@@ -297,6 +315,7 @@ def evaluate_clip_panel(
     min_avg_score: float = 65.0,
     auto_quarantine: bool = True,
     use_ai: bool | None = None,
+    engine: str | None = None,
     now: datetime | None = None,
     storage_dir=None,
     backend_dir=None,
@@ -308,21 +327,55 @@ def evaluate_clip_panel(
     clip, candidate, _job, _video, score = _load_clip_bundle(db, workspace, clip_id)
     personas = PLATFORM_PERSONAS[platform]
 
-    should_use_ai = (
-        bool(os.getenv("OPENAI_API_KEY", "").strip()) if use_ai is None else bool(use_ai)
-    )
-    if should_use_ai:
+    engine = engine or ("heuristic" if use_ai is False else "ollama")
+    fingerprint = None
+    if engine == "ollama":
+        if _job.status != "completed" or clip.quality_status not in {"passed","passed_with_warnings"}:
+            raise PanelError("Only completed, reviewable clips can be judged.")
+        try:
+            root = (backend_dir or quarantine_service.BACKEND_DIR).resolve()
+            path = quarantine_service._safe_resolve(clip.clip_path,root/"storage",root)
+            if not path.is_file() or path.stat().st_size != clip.file_size_bytes:
+                raise PanelError("The rendered file is missing or changed.")
+            fingerprint = local_inference.digest(path)
+            snapshot = (clip.clip_path,clip.title,clip.updated_at,clip.review_status)
+            previous = latest_session(db,workspace,clip_id,platform)
+            previous_id = previous.id if previous else None
+            # Release SQLite before the five independent inferences.
+            from types import SimpleNamespace
+            info = SimpleNamespace(title=clip.title,duration_seconds=clip.duration_seconds)
+            interval = SimpleNamespace(start_seconds=candidate.start_seconds,end_seconds=candidate.end_seconds)
+            video_id = _video.id
+            db.rollback()
+            raw_votes = local_inference.panel(path, info, interval, video_id, personas)
+            db.execute(text("BEGIN IMMEDIATE"))
+            clip, candidate, _job, _video, score = _load_clip_bundle(db,workspace,clip_id)
+            latest = latest_session(db,workspace,clip_id,platform)
+            if (snapshot != (clip.clip_path,clip.title,clip.updated_at,clip.review_status)
+                    or fingerprint != local_inference.digest(path)
+                    or previous_id != (latest.id if latest else None)):
+                raise PanelError("Clip or panel changed. Refresh before judging again.")
+        except PanelError:
+            raise
+        except (ValueError, KeyError, AttributeError, TypeError, OSError, subprocess.SubprocessError, httpx.HTTPError):
+            raise PanelError("Local review incomplete. Check Ollama, qwen3.5:4b and the clip. No vote saved.") from None
+        judge_mode = "hybrid"
+    elif engine == "openai" and use_ai is True and not local_inference.local_enabled():
         raw_votes = _openai_judge_panel(personas, platform, clip, candidate, score)
         judge_mode = "openai_ai"
-    else:
+    elif engine == "heuristic":
         raw_votes = [_heuristic_judge(p, clip, candidate, score) for p in personas]
         judge_mode = "heuristic_local"
+    else:
+        raise PanelError("Explicit provider selection required.")
 
     session = PanelSession(
         workspace_id=workspace,
         clip_asset_id=clip.id,
         platform=platform,
         judge_mode=judge_mode,
+        vision_model=local_inference.VISION if fingerprint else None,
+        media_sha256=fingerprint,
         panel_size=len(raw_votes),
         nomination_threshold=float(nomination_threshold),
         min_avg_score=float(min_avg_score),
@@ -355,6 +408,13 @@ def evaluate_clip_panel(
     db.flush()
 
     q_info = None
+    if session.verdict == "nominated" and fingerprint:
+        active = db.scalar(select(QuarantinedClip).where(QuarantinedClip.clip_asset_id==clip.id,
+            QuarantinedClip.workspace_id==workspace, QuarantinedClip.status=="quarantined"))
+        if active and active.panel_session_id and active.sha256 == fingerprint:
+            prior = db.get(PanelSession,active.panel_session_id)
+            if prior and not prior.human_override_verdict:
+                q_info = restore_quarantined_clip(db,workspace,clip.id,now=now)
     if session.verdict == "quarantined" and auto_quarantine:
         try:
             q_info = quarantine_clip(
@@ -399,7 +459,11 @@ def cast_human_panel_decision(
         raise PanelError("Panel session not found.")
     clip = db.get(ClipAsset, session.clip_asset_id)
 
+    if latest_session(db,workspace,clip.id,session.platform).id != session.id:
+        raise PanelError("Only the latest panel for this platform can be changed.")
     if vote is not None:
+        if db.scalar(select(PanelVote.id).where(PanelVote.session_id==session.id, PanelVote.judge_type=="human")):
+            raise PanelError("An owner ballot has already been counted.")
         if vote not in {"nominate", "pass"}:
             raise PanelError("Vote must be 'nominate' or 'pass'.")
         sc = float(score if score is not None else (85.0 if vote == "nominate" else 40.0))
@@ -433,6 +497,7 @@ def cast_human_panel_decision(
         session.human_override_at = now
         session.judge_mode = "hybrid"
 
+        db.flush()
         is_currently_quarantined = bool(
             db.scalar(
                 select(QuarantinedClip.id).where(
@@ -480,5 +545,29 @@ def list_panel_sessions(db, workspace: str, *, platform: str | None = None, limi
     )
     if platform:
         query = query.where(PanelSession.platform == platform)
-    rows = db.execute(query.order_by(PanelSession.created_at.desc()).limit(limit)).all()
+    current = select(PanelSession.id, func.row_number().over(
+        partition_by=(PanelSession.clip_asset_id,PanelSession.platform),
+        order_by=(PanelSession.created_at.desc(),PanelSession.id.desc())).label("position")
+    ).where(PanelSession.workspace_id==workspace).subquery()
+    query = query.join(current,current.c.id==PanelSession.id).where(current.c.position==1)
+    rows = db.execute(query.order_by(PanelSession.created_at.desc(),PanelSession.id.desc()).limit(limit)).all()
     return [serialize_session(db, s, clip_title=title) for s, title in rows]
+
+def latest_session(db, workspace, clip_id, platform):
+    return db.scalar(select(PanelSession).where(PanelSession.workspace_id==workspace,
+        PanelSession.clip_asset_id==clip_id,PanelSession.platform==platform)
+        .order_by(PanelSession.created_at.desc(),PanelSession.id.desc()).limit(1))
+
+
+def require_nomination(db, workspace, clip_id, platform, path):
+    from app.services.delivery_journal import DeliveryBlocked
+    session = latest_session(db,workspace,clip_id,platform)
+    if (not session or not session.vision_model or not session.media_sha256
+            or session.human_override_verdict == "quarantined" or session.verdict != "nominated"
+            or db.scalar(select(QuarantinedClip.id).where(QuarantinedClip.clip_asset_id==clip_id,
+                QuarantinedClip.status=="quarantined"))):
+        raise DeliveryBlocked("A current local vision nomination for this platform is required.")
+    votes = db.scalars(select(PanelVote).where(PanelVote.session_id==session.id,
+                    PanelVote.judge_type=="ai_persona")).all()
+    if not _vision_winner(session, votes) or local_inference.digest(path) != session.media_sha256:
+        raise DeliveryBlocked("Panel quorum, threshold or media fingerprint failed.")

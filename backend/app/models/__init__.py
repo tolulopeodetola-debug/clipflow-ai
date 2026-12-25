@@ -61,5 +61,7 @@ from app.models.cleanup_event import CleanupEvent
 from app.models.destination_connection import DestinationConnection
 from app.models.worker_health import WorkerHeartbeat, OperationalAlert
 from app.models.test_crowd import PanelSession, PanelVote, QuarantinedClip
+from app.models.auto_sourcing import AutoSourcingConfig, AutoSourcingRun
 __all__ += ["MetricSnapshot", "ReplenishmentRun", "CleanupEvent", "DestinationConnection",
-            "WorkerHeartbeat", "OperationalAlert", "PanelSession", "PanelVote", "QuarantinedClip"]
+            "WorkerHeartbeat", "OperationalAlert", "PanelSession", "PanelVote", "QuarantinedClip",
+            "AutoSourcingConfig", "AutoSourcingRun"]

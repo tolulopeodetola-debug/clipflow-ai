@@ -573,10 +573,19 @@ def stage_plan_media(plan_id: UUID, db: Session = Depends(get_db)):
     if not row:
         raise HTTPException(404, "Active export plan unavailable.")
     plan, _platform = row
+    from app.services.worker_controls import publishing_paused
+    if publishing_paused(_platform):
+        raise HTTPException(409, "Publishing paused by owner.")
     handoff = db.get(PublishingHandoff, plan.handoff_id)
     path = validate_handoff(
         db, workspace, handoff, plan.planned_at.replace(tzinfo=timezone.utc)
     )
+    from app.services.test_crowd_service import require_nomination
+    from app.services.delivery_journal import DeliveryBlocked
+    try:
+        require_nomination(db, workspace, handoff.clip_asset_id, _platform, path)
+    except DeliveryBlocked as exc:
+        raise HTTPException(409, str(exc)) from exc
     try:
         return stage_clip_media(path, f"clips/{handoff.clip_asset_id}.mp4")
     except MediaHostingError as exc:

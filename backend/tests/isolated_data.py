@@ -97,3 +97,20 @@ def scoring_session(case):
     engine = create_engine(f"sqlite:///{path}")
     case.addCleanup(engine.dispose)
     return case.enterContext(Session(engine))
+
+
+def seed_panel(db, workspace, clip, path, platform):
+    """Independent synthetic votes for delivery tests. Does not invoke a model."""
+    from app.models import PanelSession, PanelVote
+    from app.services.local_inference import digest, VISION
+    from app.services.test_crowd_personas import PLATFORM_PERSONAS
+    panel = PanelSession(workspace_id=workspace,clip_asset_id=clip.id,platform=platform,
+        judge_mode="hybrid",vision_model=VISION,media_sha256=digest(path),yes_votes=5,
+        approval_pct=100,average_score=80,verdict="nominated",summary="Fixture only")
+    db.add(panel)
+    db.flush()
+    for p in PLATFORM_PERSONAS[platform]:
+        db.add(PanelVote(session_id=panel.id,persona_id=p.persona_id,persona_name=p.name,
+            persona_role=p.role,vote="nominate",score=80,hook_reaction="Fixture",critique="Fixture"))
+    db.flush()
+    return panel

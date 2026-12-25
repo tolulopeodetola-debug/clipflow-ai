@@ -1,6 +1,7 @@
 "use client";
 
-import { ImportSources, Registry, Similarity } from "./registry";
+import { ImportSources } from "./import-sources";
+import { Registry, Similarity } from "./registry";
 import { Observations } from "./observations";
 import { RightsEditor } from "./rights";
 import { useState } from "react";

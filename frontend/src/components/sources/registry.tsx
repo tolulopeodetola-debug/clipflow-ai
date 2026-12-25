@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api/client";
+import { SavedYouTubeImport } from "./import-sources";
 import { useVideos } from "@/hooks/use-dashboard";
 import { formatStatus } from "@/utils/format";
 
@@ -12,45 +13,6 @@ type Row = {
 };
 const input = "min-w-0 rounded-lg border border-zinc-700 bg-zinc-950 p-2 text-sm";
 const button = "rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium hover:bg-indigo-500 disabled:opacity-50";
-
-export function ImportSources() {
-  const cache = useQueryClient();
-  const [excel, setExcel] = useState(false);
-  const submit = useMutation({
-    mutationFn: (form: FormData) => {
-      const body = excel ? form : JSON.stringify({
-        links: String(form.get("links")).split(/\r?\n/),
-        creator: form.get("creator"), niche: form.get("niche"),
-      });
-      return apiRequest<{rows: Row[]}>(excel ? "/sources/excel" : "/sources/links", {method:"POST", body});
-    },
-    onSuccess: () => cache.invalidateQueries({queryKey:["registry"]}),
-  });
-  return <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900 p-6">
-    <h2 className="text-lg font-semibold">Register external sources</h2>
-    <p className="text-sm text-zinc-400">Save references to Drive and social videos. Registration saves links only. Import authorized Drive files separately. Link authorized uploads in the registry below.</p>
-    <div className="flex gap-2">{["Paste links","Excel"].map((label, index) =>
-      <button key={label} disabled={submit.isPending} aria-pressed={excel === !!index}
-        className={excel === !!index ? button : input} onClick={() => {setExcel(!!index); submit.reset();}}>{label}</button>)}</div>
-    <form className="grid gap-3" onSubmit={e => {e.preventDefault(); submit.mutate(new FormData(e.currentTarget));}}>
-      {excel ? <>
-        <label className="text-sm">First worksheet · A URL, B creator, C niche. Up to 500 rows, 2 MB. Use text cells.</label>
-        <input className={input} required type="file" aria-label="Excel workbook" name="file" accept=".xlsx"/>
-      </> : <>
-        <textarea rows={3} required name="links" aria-label="Source links" className={input} placeholder="One HTTPS link per line"/>
-        <div className="grid grid-cols-2 gap-2">
-          <input className={input} name="creator" aria-label="Creator" placeholder="Creator" maxLength={200}/>
-          <input className={input} name="niche" aria-label="Niche" placeholder="Niche" maxLength={200}/>
-        </div>
-      </>}
-      <button className={button} disabled={submit.isPending}>{submit.isPending ? "Checking…" : "Register sources"}</button>
-    </form>
-    {submit.error && <p role="alert" className="text-red-300">{submit.error.message}</p>}
-    {submit.data && <div role="status" className="max-h-40 overflow-auto text-sm">
-      {submit.data.rows.map(row => <p key={row.id}>Row {row.row} · {formatStatus(row.status)} · {row.detail}</p>)}
-    </div>}
-  </section>;
-}
 
 export function Registry() {
   const videos = useVideos();
@@ -103,7 +65,9 @@ export function Registry() {
       {!list.data.total && <p className="text-sm text-zinc-400">No matching registrations.</p>}
       {list.data.rows.map(row => <article key={row.id} className="space-y-2 border-t border-zinc-800 pt-3 text-sm">
         <p className="break-all">{row.identity ?? "Invalid reference"} · <span className="text-indigo-300">{formatStatus(row.status)}</span></p>
-        <p className="text-zinc-400">{[row.creator, row.niche, formatStatus(row.method) + " row " + row.row, new Date(row.created_at).toLocaleString(),row.platform === "drive" && row.status === "blocked" ? "Awaiting authorized media" : row.detail].filter(Boolean).join(" · ")}</p>
+        <p className="text-zinc-400">{[row.creator, row.niche, formatStatus(row.method) + " row " + row.row, new Date(row.created_at).toLocaleString(),row.status === "blocked" && row.platform === "youtube" ? "Awaiting an authorized original." : row.status === "blocked" ? "Awaiting media. Import the same reference above with an authorized file URL or link an upload." : row.detail].filter(Boolean).join(" · ")}</p>
+        {row.platform === "youtube" && row.status === "blocked" && row.identity &&
+          <SavedYouTubeImport videoId={row.identity.slice("youtube:".length)} />}
         {row.platform === "drive" && row.status === "blocked" && <div>
           {drive.data?.configured ? <button className={button} disabled={download.isPending || attach.isPending}
             onClick={() => {

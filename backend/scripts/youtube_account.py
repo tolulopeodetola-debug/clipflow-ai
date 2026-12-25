@@ -2,6 +2,8 @@
 import argparse
 import json
 import logging
+from pathlib import Path
+from dotenv import load_dotenv
 from uuid import UUID
 
 from datetime import datetime, timezone
@@ -51,6 +53,7 @@ def binding(db, destination_id, channel):
 
 
 def main():
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",

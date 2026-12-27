@@ -10,7 +10,7 @@ import json
 
 from sqlalchemy import select
 
-from app.api.operator import owner
+from app.workers.profile_pool import add_concurrency_argument, run_profiles
 from app.db.init_db import init_db
 from app.db.session import SessionLocal
 from app.models import Destination, DestinationConnection, ExportPlan
@@ -117,6 +117,7 @@ def main():
     parser.add_argument("--once", action="store_true", help="Run a single delivery pass and exit")
     parser.add_argument("--execute", action="store_true", help="Execute reconciliation and authorized dispatch")
     parser.add_argument("--limit", type=int, default=10, help="Maximum items per pass")
+    add_concurrency_argument(parser)
     args = parser.parse_args()
     init_db()
     from app.services.profiles_service import list_active_workspace_ids
@@ -126,10 +127,11 @@ def main():
     if not workspaces:
         print(json.dumps({"status": "no_workspace"}))
         return
-    per_profile = {
-        ws: run_delivery_cycle(SessionLocal, ws, execute=args.execute, limit=args.limit)
-        for ws in workspaces
-    }
+    per_profile = run_profiles(
+        SessionLocal, workspaces,
+        lambda ws: run_delivery_cycle(SessionLocal, ws, execute=args.execute, limit=args.limit),
+        args.concurrency,
+    )
     output = per_profile[workspaces[0]] if len(workspaces) == 1 else {"profiles": per_profile}
     print(json.dumps(output, default=str))
 

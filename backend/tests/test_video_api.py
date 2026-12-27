@@ -10,6 +10,7 @@ from sqlalchemy.orm import sessionmaker
 from app.db.base import Base
 from app.models import Workspace, Video
 from app.main import app
+from app.db.session import get_db
 from app.services import video_service
 
 
@@ -56,6 +57,11 @@ class VideoAPITests(unittest.TestCase):
         self.session_patch.start()
         self.storage_patch.start()
 
+        def session():
+            with self.SessionLocal() as db:
+                yield db
+
+        self.enterContext(patch.dict(app.dependency_overrides, {get_db: session}))
         self.client = TestClient(app)
 
         self.addCleanup(self.temp_dir.cleanup)

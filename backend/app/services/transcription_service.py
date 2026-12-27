@@ -1,4 +1,5 @@
 import json
+from threading import Lock
 import os
 import uuid
 from pathlib import Path
@@ -18,7 +19,15 @@ SAMPLE_RATE = 16000
 _model = None
 
 
+_model_lock = Lock()
+
+
 def get_model():
+    with _model_lock:
+        return _load_model()
+
+
+def _load_model():
     global _model
 
     if _model is None:

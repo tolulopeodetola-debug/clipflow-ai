@@ -9,6 +9,11 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.db.session import get_db
+from app.db.base import Base
+from app.models import ProcessingJob, Workspace, Video
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 from app.api import jobs as api
 
 
@@ -46,6 +51,25 @@ class JobsAPITests(unittest.TestCase):
             f"{self.job_url}/clips/{self.candidate_id}"
         )
 
+        # Verify the real ownership dependency before the mocked pipeline.
+        engine = create_engine(f"sqlite:///{self.root / 'jobs.db'}")
+        self.addCleanup(engine.dispose)
+        Base.metadata.create_all(engine)
+        factory = sessionmaker(engine)
+        with factory.begin() as db:
+            workspace = Workspace(name="Default", slug="default")
+            db.add(workspace)
+            db.flush()
+            db.add(Video(id=self.video_id, workspace_id=workspace.id, original_filename="a.mp4",
+                         stored_filename="a.mp4", file_size_bytes=1, status="uploaded"))
+            db.flush()
+            db.add(ProcessingJob(id=self.job_id, video_id=self.video_id, status="queued"))
+
+        def session():
+            with factory() as db:
+                yield db
+
+        self.enterContext(patch.dict(app.dependency_overrides, {get_db: session}))
         self.mocks = {}
 
         for name in [

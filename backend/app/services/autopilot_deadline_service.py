@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, text
 
+from app.services.profile_context import profile_active
 from app.models import (
     AutopilotPolicy,
     ClipAutopilot,
@@ -106,6 +107,8 @@ def enroll_clip_for_review(
         db.execute(text("BEGIN IMMEDIATE"))
 
         db.expire_all()
+        if not profile_active(db, workspace_id):
+            raise AutopilotDeadlineError("Content profile is paused or archived.")
 
         eligibility = evaluate_autopilot_eligibility(
             db,

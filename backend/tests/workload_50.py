@@ -24,7 +24,7 @@ from app.services.scoring_contracts import SCORING_DIMENSIONS
 
 
 class OfflineCapacity(unittest.TestCase):
-    def test_fifty_intervals(self):
+    def setUp(self):
         db = isolated_data.scoring_session(self)
         workspace = db.scalar(select(Workspace))
         workspace.slug = video_service.DEFAULT_WORKSPACE_SLUG
@@ -47,6 +47,10 @@ class OfflineCapacity(unittest.TestCase):
         def respond(data, **kwargs):
             return fixture.make_response(data, missing=SCORING_DIMENSIONS)
         self.enterContext(patch("app.services.scoring_engine.request_ai_assessment",side_effect=respond))
+        self.db, self.wid, self.root, self.factory = db, wid, root, factory
+
+    def test_fifty_intervals(self):
+        db, wid, root = self.db, self.wid, self.root
         queue = []
         for size in ("320x180","180x320","240x240","360x240","240x360"):
             media = root / (size+".mp4")
@@ -92,3 +96,70 @@ class OfflineCapacity(unittest.TestCase):
         self.assertEqual(metrics["repeat_renders_last_24h"],0)
         print("Seconds",round(elapsed,2),"New segments",metrics["new_segments_last_24h"],
               "Processing median",metrics["median_processing_seconds"],flush=True)
+
+    def test_two_profile_renders(self):
+        """Real concurrent extraction, FFmpeg, QC and scoring persistence."""
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        from app.db import session
+        from app.services.profile_context import use_profile, get_active_profile_slug
+        from app.services.profiles_service import create_profile
+        from app.workers import processing_worker
+
+        for module in (session, processing_worker):
+            self.enterContext(patch.object(module, "SessionLocal", self.factory))
+        media = self.root / "shared.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "testsrc2=size=320x180:rate=24:duration=12", "-f", "lavfi", "-i",
+                        "anullsrc=r=48000:cl=stereo", "-shortest", "-c:v", "libx264",
+                        "-preset", "veryfast", "-c:a", "aac", str(media)], check=True, timeout=90)
+        owners = {}
+        for slug in ("sport", "music"):
+            with self.factory.begin() as db:
+                profile = create_profile(db, name=slug, slug=slug, watermark_handle="@"+slug,
+                                         framing_mode="pad", max_clips_per_video=1)
+            with use_profile(slug), media.open("rb") as stream:
+                video = asyncio.run(video_service.save_video(UploadFile(stream, filename=media.name)))
+            self.assertFalse(video["duplicate"])
+            vid = video["video_id"]
+            job = jobs.create_job(vid)
+            owners[vid] = (slug, profile["id"], job["job_id"])
+
+        together = Barrier(2, timeout=15)
+
+        def transcript(video_id, language):
+            together.wait()
+            slug = owners[video_id][0]
+            self.assertEqual(get_active_profile_slug(), slug)
+            self.assertEqual(clip_renderer.workspace_watermark(video_id), "@"+slug)
+            data = dict(video_id=video_id, language="en", duration_seconds=12,
+                        words=[dict(text=slug, start=i, end=i+.8) for i in range(11)])
+            (caption_service.TRANSCRIPT_DIR / (video_id+".json")).write_text(json.dumps(data))
+            return data
+
+        def moments(vid):
+            data = dict(video_id=vid, video_duration_seconds=12, candidates=[
+                dict(candidate_id=f"{vid}_0", title=owners[vid][0], start=0, end=11,
+                     engagement_score=80)])
+            (caption_service.CANDIDATE_DIR / (vid+".json")).write_text(json.dumps(data))
+            return data
+
+        with (patch.object(pipeline_service, "transcribe_audio", transcript),
+              patch.object(pipeline_service, "detect_moments", moments),
+              ThreadPoolExecutor(max_workers=2) as pool):
+            self.assertEqual(list(pool.map(processing_worker.process_next_job, [2, 2])), [True, True])
+        assets = set()
+        for vid, (slug, workspace, job_id) in owners.items():
+            job = jobs.get_job(job_id)
+            self.assertEqual(job["status"], "completed", job["error_message"])
+            self.assertEqual(job["max_clips"], 1)
+            result = pipeline_service.get_pipeline_result(job_id)
+            self.assertEqual(result["video_id"], vid)
+            self.assertEqual(result["summary"]["reviewable_clips"], 1)
+            for stage in ("preliminary_scoring", "final_scoring"):
+                self.assertEqual(result[stage]["summary"]["scored"], 1)
+            assets.add(result["clips"][0]["clip_asset_id"])
+            metrics = production_metrics(self.db, workspace, datetime.now(timezone.utc))
+            self.assertEqual(metrics["new_segments_last_24h"], 1)
+        self.assertEqual(len(assets), 2)

@@ -58,6 +58,8 @@ type ContentProfile = {
     sources_count: number;
     videos_count: number;
     active_jobs_count: number;
+    supervisor_status?: string | null;
+    jobs: Partial<Record<"running" | "queued" | "failed" | "interrupted", number>>;
     clips_count: number;
     approved_clips_count: number;
     destinations_count: number;
@@ -89,6 +91,7 @@ type ProfilePreset = {
 };
 
 type ProfilesResponse = {
+  workers: { name: string; status: string; concurrency?: number }[];
   profiles: ContentProfile[];
   totals: {
     total_profiles: number;
@@ -210,6 +213,22 @@ export default function ProfilesPage() {
               <p className="text-xs text-zinc-400">{kpi.label}</p>
               <p className="mt-1 text-2xl font-bold tabular-nums">{kpi.value}</p>
             </div>
+          ))}
+        </section>
+      )}
+
+      {data?.workers && (
+        <section aria-label="Shared worker health" className="flex flex-wrap items-center gap-3 text-xs">
+          <h2 className="font-semibold">Shared worker health</h2>
+          <p className="basis-full text-zinc-400">
+            Each tab keeps its own profile. Each processing slot can run one profile at a time.
+            Pausing a profile leaves its queued jobs in place and lets running jobs finish.
+          </p>
+          {data.workers.map(worker => (
+            <span key={worker.name} className="rounded border border-zinc-700 px-2 py-1">
+              {formatStatus(worker.name)} · {formatStatus(worker.status)}
+              {worker.concurrency && ` · ${worker.concurrency} ${worker.concurrency === 1 ? "slot" : "slots"}`}
+            </span>
           ))}
         </section>
       )}
@@ -661,6 +680,12 @@ export default function ProfilesPage() {
               </div>
 
               <div className="flex flex-wrap gap-2 text-[11px] text-zinc-300">
+                <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1">
+                  Running {profile.stats.jobs?.running ?? 0} · Queued {profile.stats.jobs?.queued ?? 0} · Failed {profile.stats.jobs?.failed ?? 0} · Interrupted {profile.stats.jobs?.interrupted ?? 0}
+                </span>
+                <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1">
+                  Last supervisor pass · {profile.stats.supervisor_status ? formatStatus(profile.stats.supervisor_status) : "No recent report"}
+                </span>
                 <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1">
                   Clips: {profile.clipping_rules.min_clip_seconds}–{profile.clipping_rules.max_clip_seconds}s (max {profile.clipping_rules.max_clips_per_video})
                 </span>

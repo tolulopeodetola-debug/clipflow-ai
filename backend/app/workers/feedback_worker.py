@@ -6,7 +6,9 @@ from time import sleep
 
 from sqlalchemy import select
 
-from app.api.operator import owner
+from app.workers.profile_pool import add_concurrency_argument, run_profiles
+from app.services.profiles_service import list_active_workspace_ids
+from app.services.profile_context import profile_active
 from app.db.session import SessionLocal
 from app.models import DeliveryEvent, Destination, ExportPlan, MetricSnapshot
 from app.services.analytics_feedback import _as_utc
@@ -48,6 +50,9 @@ def run_cycle(factory, workspace, *, execute=False, now=None, limit=10, offset=0
                 break
             try:
                 with factory.begin() as db:
+                    if not profile_active(db, workspace):
+                        report["paused"] = True
+                        break
                     sync_plan_metrics(db, workspace, job["plan_id"])
                 report["synced"] += 1
             except Exception:
@@ -60,18 +65,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--watch", action="store_true")
+    add_concurrency_argument(parser)
     args = parser.parse_args()
-    offset = 0
+    offsets = {}
     while True:
         with SessionLocal() as db:
-            workspace = owner(db)
-        if not workspace:
-            return
-        report = run_cycle(SessionLocal, workspace, execute=args.execute, offset=offset)
-        print(json.dumps(report), flush=True)
+            workspaces = list_active_workspace_ids(db)
+
+        def cycle(workspace):
+            return run_cycle(SessionLocal, workspace, execute=args.execute,
+                             offset=offsets.get(workspace, 0))
+
+        reports = run_profiles(SessionLocal, workspaces, cycle, args.concurrency)
+        for workspace, report in reports.items():
+            print(json.dumps({"workspace": workspace, **report}), flush=True)
+            offsets[workspace] = offsets.get(workspace, 0) + len(report.get("failed", []))
         if not args.watch:
             return
-        offset += len(report["failed"])
         sleep(900)
 
 

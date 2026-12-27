@@ -17,9 +17,17 @@ FastAPI app/main.py registers routers, loopback CORS, startup schema checks and 
 3. Job completion and clip persistence associate outputs with attempts. The library exposes previews, metadata, review and scoring. clip_delivery_service reports content readiness only. Its rights and platform flags explicitly say validation was skipped.
 4. autopilot_worker runs internal discovery and bounded cycles. Eligibility, deadline, hold, human decision, approval, retry and fairness services govern transitions. Automatic approval verifies commercial editing and redistribution rights and records the evidence ID. autopilot_readiness_service independently invokes verify_content_rights at transfer. The production worker scans approved lifecycle rows after a successful review cycle, skipping dispatch on retry persistence failure. A process-local cursor rotates through blocked rows. Restart begins from the first remaining approval. Dry runs evaluate readiness without queue writes. autopilot_handoff_service checks readiness and records a durable internal handoff. A human-only review policy can wake the worker for approved transfers. No external destination task or provider receipt follows. Internal discovery concerns existing records, separate from creator search.
 
+## Concurrent profiles · V2
+
+[Audit and operations](Profile-concurrency.md). The browser keeps the active slug in session storage. Requests bind a context variable using `X-ClipFlow-Profile` or the media URL's `profile` query parameter. The API verifies the owning video for clip, job and video paths. The profile inventory is intentionally portfolio-wide. These boundaries support one trusted operator on loopback.
+
+A single file-locked processing coordinator recovers interrupted jobs once and runs up to four threads. SQLite serializes admission with `BEGIN IMMEDIATE`. The query excludes running and inactive workspaces, orders by least recent start and then by job creation time and ID, and records a unique attempt before releasing the transaction. The read-only preview uses the same selector. The pipeline binds the claimed profile and uses independent sessions. Startup of the shared local transcription model is synchronized.
+
+The supervisor and standalone profile pools recheck admission at slot entry. Review discovery and approved handoffs take the target workspace explicitly. Each supervisor loop maintains a handoff cursor per profile. The supervisor writes aggregated worker health and profile outcomes together after the pass. A failure in one profile remains visible even when another finishes successfully.
+
 ## Database
 
-[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0018. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
+[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0020. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
 
 | Revisions | Tables and responsibility |
 |---|---|
@@ -37,10 +45,12 @@ FastAPI app/main.py registers routers, loopback CORS, startup schema checks and 
 | 0016 | worker_heartbeats tracks live worker status/latency/errors and operational_alerts stores workspace alerts with optional HTTPS webhook notifications. |
 | 0017 | panel_sessions and panel_votes store 5-judge platform test-crowd evaluations and human overrides; quarantined_clips tracks 30-day quarantined media in storage/quarantine/ with restore and tombstone purge. |
 | 0018 | panel_sessions adds vision_model and media_sha256 |
+| 0019 | auto_sourcing_configs and auto_sourcing_runs store workspace-specific discovery settings and outcomes. |
+| 0020 | content_profiles supplies brand rules and worker admission status for each workspace. |
 
 ## HTTP surface
 
-[OpenAPI](openapi.json) lists all 96 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
+[OpenAPI](openapi.json) lists all 103 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
 
 | Group | Operations |
 |---|---|

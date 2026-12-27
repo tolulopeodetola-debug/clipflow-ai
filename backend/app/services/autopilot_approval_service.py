@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select, text
 
+from app.services.profile_context import profile_active
 from app.services.clip_library_service import clip_query
 from app.services.content_rights_verification_service import (
     verify_content_rights, ContentRightsVerificationError,
@@ -108,6 +109,8 @@ def automatically_approve_clip(
         db.execute(text("BEGIN IMMEDIATE"))
 
         db.expire_all()
+        if not profile_active(db, workspace_id):
+            raise AutopilotApprovalError("Content profile is paused or archived.")
 
         eligibility = evaluate_autopilot_eligibility(
             db,

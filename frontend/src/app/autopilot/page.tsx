@@ -92,7 +92,7 @@ export default function Autopilot() {
     onSettled: () => client.invalidateQueries({queryKey:["operator"]}),
   });
   const runCycle = useMutation({
-    mutationFn: (dryRun: boolean) => apiRequest<{processed_count?: number}>("/operator/autopilot/run", {
+    mutationFn: (dryRun: boolean) => apiRequest<{processed_count: number; failed: number; handoffs: {queued: number; blocked: number}}>("/operator/autopilot/run", {
       method: "POST",
       body: JSON.stringify({dry_run: dryRun, limit: 20}),
     }),
@@ -124,7 +124,7 @@ export default function Autopilot() {
       </div>
       {change.error && <p role="alert">{change.error.message}</p>}
       {runCycle.error && <p role="alert" className="text-sm text-red-300">{runCycle.error.message}</p>}
-      {runCycle.data && <p role="status" className="text-sm text-emerald-300">Autopilot cycle complete ({runCycle.data.processed_count ?? 0} clips evaluated). Check Schedule to publish handed-off clips.</p>}
+      {runCycle.data && <p role="status" className="text-sm text-emerald-300">Reviewed {runCycle.data.processed_count} clips · {runCycle.data.failed} failed · {runCycle.data.handoffs.queued} queued internally · {runCycle.data.handoffs.blocked} handoffs blocked</p>}
     </section>
     {policy && !config?.enabled && <ReviewEditor key={policy.updated_at} policy={policy}/>}
     <section className="rounded-xl border border-zinc-800 bg-zinc-900">

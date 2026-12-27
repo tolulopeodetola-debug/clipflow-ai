@@ -1,6 +1,7 @@
 from dataclasses import replace
 from uuid import uuid4
 
+from app.services.profile_context import active_policy_workspace, profile_active
 from sqlalchemy import select, text
 
 from app.models import (
@@ -219,6 +220,8 @@ def create_publishing_handoff(
         db.execute(text("BEGIN IMMEDIATE"))
 
         db.expire_all()
+        if not profile_active(db, workspace_id):
+            raise AutopilotHandoffError("Content profile is paused or archived.")
 
         row = db.execute(
             clip_query().where(
@@ -491,7 +494,7 @@ def create_publishing_handoff(
         raise
 
 
-def run_handoff_batch(factory, *, limit, dry_run=True, after=None):
+def run_handoff_batch(factory, *, limit, dry_run=True, after=None, workspace_id=None):
     """Revisit approved clips, including approvals committed before a restart."""
     if type(limit) is not int or not 1 <= limit <= 1000 or type(dry_run) is not bool:
         raise AutopilotHandoffError("Invalid handoff batch settings.")
@@ -500,7 +503,7 @@ def run_handoff_batch(factory, *, limit, dry_run=True, after=None):
         select(ClipAutopilot.id, AutopilotPolicy.workspace_id, ClipAutopilot.clip_asset_id)
         .join(AutopilotPolicy, AutopilotPolicy.id == ClipAutopilot.policy_id)
         .where(
-            AutopilotPolicy.is_active.is_(True),
+            AutopilotPolicy.is_active.is_(True), active_policy_workspace(),
             ClipAutopilot.state == "approved",
             ClipAutopilot.human_hold_active.is_(False),
             ClipAutopilot.handoff_at.is_(None),
@@ -508,6 +511,8 @@ def run_handoff_batch(factory, *, limit, dry_run=True, after=None):
         .order_by(ClipAutopilot.id)
         .limit(limit)
     )
+    if workspace_id is not None:
+        query = query.where(AutopilotPolicy.workspace_id == workspace_id)
     with factory() as db:
         if after is not None:
             query = query.where(ClipAutopilot.id > after)

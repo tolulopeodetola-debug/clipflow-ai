@@ -1,8 +1,6 @@
 """Centralized multi-profile brand management service.
 
-Each ContentProfile is backed 1-to-1 by an isolated Workspace, guaranteeing that
-sources, videos, jobs, clips, watermarks, framing, schedules, connected social
-accounts, and analytics never leak or mix across content brands.
+Each ContentProfile is backed by a Workspace. Metrics are grouped by workspace.
 """
 from __future__ import annotations
 
@@ -12,6 +10,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.dialects.sqlite import insert
 
 from app.models import (
     AutoSourcingConfig,
@@ -25,10 +24,13 @@ from app.models import (
     ProcessingJob,
     SourceEntry,
     Video,
+    WorkerHeartbeat,
     Workspace,
 )
 from app.services.clip_library_service import clip_query
-from app.services.profile_context import DEFAULT_PROFILE_SLUG, SLUG_RE, normalize_slug
+from app.services.worker_health import list_worker_health
+from app.services.scoring_policy_service import ensure_default_policy
+from app.services.profile_context import DEFAULT_PROFILE_SLUG, SLUG_RE, normalize_slug, resolve_active_workspace, use_profile
 
 WATERMARK_RE = re.compile(r"^[A-Za-z0-9 @._-]{1,24}$")
 
@@ -210,7 +212,7 @@ def ensure_profile(db, workspace: Workspace) -> ContentProfile:
     if profile is not None:
         return profile
     now = datetime.now(timezone.utc)
-    profile = ContentProfile(
+    statement = insert(ContentProfile).values(
         workspace_id=workspace.id,
         category="Custom Niche",
         niche="General Short-Form",
@@ -232,9 +234,8 @@ def ensure_profile(db, workspace: Workspace) -> ContentProfile:
         created_at=now,
         updated_at=now,
     )
-    db.add(profile)
-    db.flush()
-    return profile
+    db.execute(statement.on_conflict_do_nothing(index_elements=["workspace_id"]))
+    return db.get(ContentProfile, workspace.id)
 
 
 def _profile_metrics(db, workspace_id: str) -> dict:
@@ -244,15 +245,12 @@ def _profile_metrics(db, workspace_id: str) -> dict:
     videos_count = db.scalar(
         select(func.count()).select_from(Video).where(Video.workspace_id == workspace_id)
     ) or 0
-    active_jobs_count = db.scalar(
-        select(func.count())
-        .select_from(ProcessingJob)
+    jobs = dict(db.execute(
+        select(ProcessingJob.status, func.count()).select_from(ProcessingJob)
         .join(Video, ProcessingJob.video_id == Video.id)
-        .where(
-            Video.workspace_id == workspace_id,
-            ProcessingJob.status.in_(["queued", "running", "interrupted"]),
-        )
-    ) or 0
+        .where(Video.workspace_id == workspace_id).group_by(ProcessingJob.status)
+    ).all())
+    active_jobs_count = sum(jobs.get(state, 0) for state in ("queued", "running", "interrupted"))
     clips_count = db.scalar(
         select(func.count()).select_from(
             clip_query().where(Video.workspace_id == workspace_id).subquery()
@@ -304,6 +302,7 @@ def _profile_metrics(db, workspace_id: str) -> dict:
     return {
         "sources_count": int(sources_count),
         "videos_count": int(videos_count),
+        "jobs": jobs,
         "active_jobs_count": int(active_jobs_count),
         "clips_count": int(clips_count),
         "approved_clips_count": int(approved_clips_count),
@@ -374,11 +373,8 @@ def find_workspace(db, profile_ref: str) -> Workspace:
 
 def list_profiles(db, *, include_archived: bool = False) -> dict:
     # Ensure the default workspace always exists so single-owner installs see it immediately.
-    default_ws = db.scalar(select(Workspace).where(Workspace.slug == DEFAULT_PROFILE_SLUG))
-    if default_ws is None:
-        default_ws = Workspace(name="Default Workspace", slug=DEFAULT_PROFILE_SLUG)
-        db.add(default_ws)
-        db.flush()
+    with use_profile(DEFAULT_PROFILE_SLUG):
+        resolve_active_workspace(db)
 
     workspaces = db.scalars(
         select(Workspace).order_by(
@@ -395,6 +391,21 @@ def list_profiles(db, *, include_archived: bool = False) -> dict:
             continue
         items.append(serialize_profile(db, ws, profile))
 
+    health = list_worker_health(db)
+    workers = []
+    for row in health:
+        name = row["worker_name"]
+        worker = {"name": name, "status": row["status"]}
+        if name in {"processing", "supervisor"} and not row["stale"]:
+            heartbeat = db.get(WorkerHeartbeat, name)
+            if heartbeat and heartbeat.status != "stopped":
+                worker["concurrency"] = heartbeat.metadata_json.get("concurrency")
+                if name == "supervisor":
+                    statuses = heartbeat.metadata_json.get("profiles", {})
+                    for item in items:
+                        item["stats"]["supervisor_status"] = statuses.get(item["id"])
+        workers.append(worker)
+
     totals = {
         "total_profiles": len(items),
         "active_profiles": sum(1 for i in items if i["status"] == "active"),
@@ -404,6 +415,7 @@ def list_profiles(db, *, include_archived: bool = False) -> dict:
         "total_planned_exports": sum(i["stats"]["planned_exports_count"] for i in items),
     }
     return {
+        "workers": workers,
         "profiles": items,
         "totals": totals,
         "presets": list(PROFILE_PRESETS),
@@ -456,6 +468,7 @@ def create_profile(
     ws = Workspace(name=clean_name, slug=resolved_slug, created_at=now, updated_at=now)
     db.add(ws)
     db.flush()
+    ensure_default_policy(db, ws.id)
 
     profile = ContentProfile(
         workspace_id=ws.id,

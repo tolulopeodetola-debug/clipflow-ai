@@ -1,4 +1,5 @@
 "use client";
+import { profileUrl } from "@/lib/profile-store";
 import Link from "next/link";
 import { appConfig } from "@/config/app";
 import { useState } from "react";
@@ -478,7 +479,7 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
                 View Live Post ↗
               </a>
             )}
-            {p.status === "planned" && <a href={appConfig.apiBaseUrl.replace(/\/$/, "") + "/distribution/plans/" + p.id + "/download"}>Download MP4</a>}
+            {p.status === "planned" && <a href={profileUrl(appConfig.apiBaseUrl.replace(/\/$/, "") + "/distribution/plans/" + p.id + "/download")}>Download MP4</a>}
             <button disabled={write.isPending} onClick={() => { preview.reset(); setEdit(p); }}>Reschedule</button>
             {p.status === "planned" && <button disabled={write.isPending} onClick={() => {
               if (window.confirm("Cancel this manual export plan?")) write.mutate({ path: "plans/" + p.id + "/cancel", body: { expected_updated_at: p.updated_at } });

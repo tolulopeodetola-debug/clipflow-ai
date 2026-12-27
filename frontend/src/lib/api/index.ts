@@ -1,3 +1,4 @@
+import { profileUrl } from "@/lib/profile-store";
 import {
   apiRequest,
   backendUrl,
@@ -90,9 +91,9 @@ export const api = {
       ),
 
     previewUrl: (videoId: string) =>
-      backendUrl(
+      profileUrl(backendUrl(
         `/api/v1/videos/${encodeURIComponent(videoId)}/file`
-      ),
+      )),
   },
 
   jobs: {

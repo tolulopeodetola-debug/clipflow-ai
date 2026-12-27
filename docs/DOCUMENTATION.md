@@ -85,11 +85,11 @@ npm run dev
 - Optional custom backend URL: set `NEXT_PUBLIC_API_BASE_URL` in `frontend/.env.local` and include the frontend origin in `CLIPFLOW_CORS_ORIGINS` on the backend.
 
 ### 4. Background Workers (Separate Terminals)
-All workers default to safe dry-run / non-destructive operation unless explicit execution flags are supplied:
+[Multi-profile worker guide](Profile-concurrency.md). Processing executes by default. The supervisor and standalone delivery, lifecycle, panel and feedback workers accept the same `--concurrency 1` through `--concurrency 4` option. Use the supervisor for concurrent Autopilot passes. The standalone Autopilot worker retains its single loop.
 
 | Worker | Dry-Run / Preview | Execute Mode |
 |---|---|---|
-| Processing | — | `.venv/bin/python -m app.workers.processing_worker` |
+| Processing | `.venv/bin/python -m app.workers.processing_worker --dry-run --concurrency 2` | `.venv/bin/python -m app.workers.processing_worker --concurrency 2` |
 | Autopilot | `.venv/bin/python -m app.workers.autopilot_worker --once` | `.venv/bin/python -m app.workers.autopilot_worker --once --execute` |
 | Delivery | `.venv/bin/python -m app.workers.delivery_worker --once` | `CLIPFLOW_LIVE_PUBLISHING_ENABLED=1 .venv/bin/python -m app.workers.delivery_worker --once --execute` |
 | Lifecycle (Refill + Cleanup) | `.venv/bin/python -m app.workers.lifecycle_worker --once` | `.venv/bin/python -m app.workers.lifecycle_worker --once --execute-refill --execute-cleanup` |
@@ -97,7 +97,7 @@ All workers default to safe dry-run / non-destructive operation unless explicit 
 
 ---
 
-## 4. Database Schema (Alembic Revision `0017` · 30 Application Tables)
+## 4. Database Schema (Alembic Revision `0020` · 33 Application Tables)
 
 | Revision | Tables | Responsibility |
 |---|---|---|
@@ -141,7 +141,7 @@ Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `do
 
 ---
 
-## 6. REST API Surface (93 Paths)
+## 6. REST API Surface (103 Paths)
 
 Full machine-readable contract: `docs/openapi.json`.
 

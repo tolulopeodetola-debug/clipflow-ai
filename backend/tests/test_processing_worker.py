@@ -23,6 +23,8 @@ class ProcessingWorkerTests(unittest.TestCase):
         self.job = {
             "job_id": self.job_id,
             "video_id": str(uuid.uuid4()),
+            "workspace_id": str(uuid.uuid4()),
+            "profile_slug": "test",
             "attempt_count": 1,
             "status": "running",
         }
@@ -36,6 +38,7 @@ class ProcessingWorkerTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+        self.enterContext(patch.object(worker, "processing_health"))
         self.mocks = {}
 
         dependencies = [
@@ -44,6 +47,8 @@ class ProcessingWorkerTests(unittest.TestCase):
             "fail_job",
             "recover_interrupted_jobs",
             "execute_pipeline",
+            "ensure_default_policy",
+            "SessionLocal",
             "init_db",
             "engine",
         ]

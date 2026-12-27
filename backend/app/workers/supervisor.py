@@ -1,7 +1,6 @@
 """Unified supervised worker runner with heartbeats and operational alerts.
 
-Runs bounded passes of processing, autopilot, delivery, and lifecycle workers
-from one process instead of four separate terminals. Defaults strictly to
+Runs bounded passes of autopilot, delivery and lifecycle. Processing is separate. Defaults strictly to
 safe dry-run mode unless explicit --execute-* flags are supplied.
 """
 import argparse
@@ -13,11 +12,11 @@ from dotenv import load_dotenv
 
 load_dotenv(dotenv_path=Path(__file__).resolve().parents[2] / ".env")
 
-from app.api.operator import owner
+from app.workers.profile_pool import add_concurrency_argument, run_profiles
 from app.db.init_db import init_db
 from app.db.session import SessionLocal
 from app.services.auto_sourcing_service import run_auto_sourcing
-from app.services.autopilot_cycle_service import run_autopilot_cycle
+from app.services.autopilot_cycle_service import run_profile_cycle
 from app.services.quarantine_service import execute_quarantine_purge
 from app.services.replenishment_service import run_replenishment
 from app.services.retention_service import execute_cleanup
@@ -25,125 +24,106 @@ from app.services.worker_health import emit_alert, record_heartbeat
 from app.workers.delivery_worker import run_delivery_cycle
 
 
-def run_supervised_pass(
-    factory,
-    workspace: str,
-    *,
-    execute_autopilot: bool = False,
-    execute_delivery: bool = False,
-    execute_refill: bool = False,
-    execute_cleanup_flag: bool = False,
-) -> dict:
-    """Execute one supervised pass across autopilot, delivery, and lifecycle workers."""
-    sup_start = monotonic()
-    summary = {"autopilot": None, "delivery": None, "lifecycle": None, "errors": []}
+def _profile_pass(
+    factory, workspace, *, execute_autopilot=False, execute_delivery=False,
+    execute_refill=False, execute_cleanup_flag=False, handoff_after=None,
+):
+    summary = {"errors": []}
 
-    # 1. Autopilot pass
-    t0 = monotonic()
-    try:
-        ap = run_autopilot_cycle(
-            limit=50, dry_run=not execute_autopilot, session_factory=factory
+    def autopilot():
+        report = run_profile_cycle(
+            factory, workspace, limit=50, dry_run=not execute_autopilot, after=handoff_after
         )
-        items = int(getattr(ap, "processed_count", 0) or len(getattr(ap, "results", ())))
-        with factory.begin() as db:
-            record_heartbeat(
-                db,
-                "autopilot",
-                status="healthy",
-                cycle_ms=int((monotonic() - t0) * 1000),
-                items_processed=items,
-                metadata={"dry_run": not execute_autopilot},
-            )
-        summary["autopilot"] = {"status": "healthy", "items": items}
-    except Exception as exc:
-        msg = str(exc)[:400]
-        summary["errors"].append({"worker": "autopilot", "error": msg})
-        with factory.begin() as db:
-            record_heartbeat(db, "autopilot", status="error", cycle_ms=int((monotonic() - t0) * 1000), error=msg)
-            emit_alert(db, workspace, severity="warning", category="worker_autopilot", message=msg)
+        return {"items": report["processed_count"], "handoffs": report["handoffs"],
+                "failures": report["failed"], "dry_run": report["dry_run"]}
 
-    # 2. Delivery pass
-    t0 = monotonic()
-    try:
-        dl = run_delivery_cycle(factory, workspace, execute=execute_delivery)
-        items = len(dl["reconciled"]) + len(dl["dispatched"])
-        err_text = "; ".join(e["error"] for e in dl["errors"]) if dl["errors"] else None
+    def delivery():
+        report = run_delivery_cycle(factory, workspace, execute=execute_delivery)
+        return {"reconciled": len(report["reconciled"]), "dispatched": len(report["dispatched"]),
+                "items": len(report["reconciled"]) + len(report["dispatched"]),
+                "due_plans": len(report["due_plans"]), "failures": len(report["errors"]),
+                "pending_reconciliation": len(report["pending_reconciliation"])}
+
+    def lifecycle():
         with factory.begin() as db:
-            record_heartbeat(
-                db,
-                "delivery",
-                status="degraded" if err_text else "healthy",
-                cycle_ms=int((monotonic() - t0) * 1000),
-                items_processed=items,
-                error=err_text,
-                metadata={"due_plans": len(dl["due_plans"]), "pending_reconciliation": len(dl["pending_reconciliation"])},
-            )
-            if err_text:
-                emit_alert(db, workspace, severity="warning", category="worker_delivery", message=err_text)
-        summary["delivery"] = {
-            "status": "degraded" if err_text else "healthy",
-            "reconciled": len(dl["reconciled"]),
-            "dispatched": len(dl["dispatched"]),
+            refill = run_replenishment(db, workspace, dry_run=not execute_refill)
+            cleanup = execute_cleanup(db, workspace, dry_run=not execute_cleanup_flag)
+            purge = execute_quarantine_purge(db, workspace, dry_run=not execute_cleanup_flag)
+        sourcing = run_auto_sourcing(factory, workspace, dry_run=not execute_refill)
+        return {
+            "refill_status": refill["run"]["status"],
+            "auto_sourcing_status": sourcing["run"]["status"],
+            "deleted_count": cleanup["deleted_count"],
+            "quarantine_purged": purge["purged_count"],
+            "items": (int(refill["enqueued"]) + len(sourcing["run"]["acquired_video_ids"])
+                      + int(cleanup["deleted_count"]) + int(purge["purged_count"])),
         }
-    except Exception as exc:
-        msg = str(exc)[:400]
-        summary["errors"].append({"worker": "delivery", "error": msg})
-        with factory.begin() as db:
-            record_heartbeat(db, "delivery", status="error", cycle_ms=int((monotonic() - t0) * 1000), error=msg)
-            emit_alert(db, workspace, severity="critical", category="worker_delivery", message=msg)
 
-    # 3. Lifecycle (replenishment + inactivity auto-sourcing + retention + 30-day quarantine purge) pass
-    t0 = monotonic()
-    try:
-        with factory.begin() as db:
-            rf = run_replenishment(db, workspace, dry_run=not execute_refill)
-            cl = execute_cleanup(db, workspace, dry_run=not execute_cleanup_flag)
-            qp = execute_quarantine_purge(db, workspace, dry_run=not execute_cleanup_flag)
-        asrc = run_auto_sourcing(factory, workspace, dry_run=not execute_refill)
-        with factory.begin() as db:
-            items = (
-                int(rf["enqueued"])
-                + len(asrc["run"]["acquired_video_ids"])
-                + int(cl["deleted_count"])
-                + int(qp["purged_count"])
-            )
-            record_heartbeat(
-                db,
-                "lifecycle",
-                status="healthy",
-                cycle_ms=int((monotonic() - t0) * 1000),
-                items_processed=items,
-                metadata={
-                    "refill_status": rf["run"]["status"],
-                    "auto_sourcing_status": asrc["run"]["status"],
-                    "cleanup_events": len(cl["events"]),
-                    "quarantine_purged": qp["purged_count"],
-                },
-            )
-        summary["lifecycle"] = {
-            "status": "healthy",
-            "refill_status": rf["run"]["status"],
-            "auto_sourcing_status": asrc["run"]["status"],
-            "deleted_count": cl["deleted_count"],
-            "quarantine_purged": qp["purged_count"],
-        }
-    except Exception as exc:
-        msg = str(exc)[:400]
-        summary["errors"].append({"worker": "lifecycle", "error": msg})
-        with factory.begin() as db:
-            record_heartbeat(db, "lifecycle", status="error", cycle_ms=int((monotonic() - t0) * 1000), error=msg)
-            emit_alert(db, workspace, severity="warning", category="worker_lifecycle", message=msg)
-
-    # 4. Supervisor heartbeat
-    with factory.begin() as db:
-        record_heartbeat(
-            db,
-            "supervisor",
-            status="degraded" if summary["errors"] else "healthy",
-            cycle_ms=int((monotonic() - sup_start) * 1000),
-            items_processed=3 - len(summary["errors"]),
-        )
+    for name, action in (("autopilot", autopilot), ("delivery", delivery), ("lifecycle", lifecycle)):
+        start = monotonic()
+        try:
+            result = action()
+            failures = result.get("failures", 0)
+            result["status"] = "degraded" if failures else "healthy"
+            error = f"{failures} failed items" if failures else None
+        except Exception as exc:
+            # Do not put provider responses or credentials in shared health or alerts.
+            error = type(exc).__name__
+            result = {"status": "error", "items": 0}
+        summary[name] = {**result, "cycle_ms": int((monotonic() - start) * 1000)}
+        if error:
+            summary["errors"].append({"worker": name, "error": error})
+            with factory.begin() as db:
+                emit_alert(db, workspace, severity="critical" if name == "delivery" else "warning",
+                           category=f"worker_{name}", message=error)
     return summary
+
+
+def supervise_profiles(factory, workspaces, concurrency=1, *, cursors=None, **flags):
+    """Publish one heartbeat per worker after all profiles finish, in one transaction."""
+    start = monotonic()
+    def run(workspace):
+        after = cursors.get(workspace) if cursors is not None else None
+        return _profile_pass(factory, workspace, handoff_after=after, **flags)
+
+    results = run_profiles(factory, workspaces, run, concurrency)
+    reports = {ws: row for ws, row in results.items()
+               if row.get("status") not in {"paused", "archived"}}
+    if not reports:
+        return results
+    if cursors is not None:
+        for workspace, report in reports.items():
+            handoffs = report.get("autopilot", {}).get("handoffs")
+            if handoffs:
+                cursors[workspace] = handoffs["after"]
+
+    with factory.begin() as db:
+        statuses = {}
+        for name in ("autopilot", "delivery", "lifecycle"):
+            rows = [report.get(name, {}) for report in reports.values()]
+            failed = sum(row.get("status") != "healthy" for row in rows)
+            record_heartbeat(
+                db, name, status="degraded" if failed else "healthy",
+                cycle_ms=max(row.get("cycle_ms", 0) for row in rows),
+                items_processed=sum(row.get("items", 0) for row in rows),
+                error=f"{failed} affected profiles" if failed else None,
+                metadata={"profiles": len(reports), "affected": failed},
+            )
+        for ws, report in reports.items():
+            statuses[ws] = ("error" if report.get("status") else
+                            "degraded" if report["errors"] else "healthy")
+        record_heartbeat(
+            db, "supervisor",
+            status="degraded" if any(s != "healthy" for s in statuses.values()) else "healthy",
+            cycle_ms=int((monotonic() - start) * 1000),
+            items_processed=sum(s == "healthy" for s in statuses.values()),
+            metadata={"concurrency": concurrency, "profiles": statuses},
+        )
+    return results
+
+
+def run_supervised_pass(factory, workspace: str, **flags) -> dict:
+    return supervise_profiles(factory, [workspace], **flags)[workspace]
 
 
 def main():
@@ -154,10 +134,12 @@ def main():
     parser.add_argument("--execute-delivery", action="store_true")
     parser.add_argument("--execute-refill", action="store_true")
     parser.add_argument("--execute-cleanup", action="store_true")
+    add_concurrency_argument(parser)
     args = parser.parse_args()
     init_db()
     from app.services.profiles_service import list_active_workspace_ids
 
+    cursors = {}
     while True:
         with SessionLocal() as db:
             workspaces = list_active_workspace_ids(db)
@@ -166,16 +148,13 @@ def main():
             if args.once:
                 return
         else:
-            results = {}
-            for workspace in workspaces:
-                results[workspace] = run_supervised_pass(
-                    SessionLocal,
-                    workspace,
-                    execute_autopilot=args.execute_autopilot,
-                    execute_delivery=args.execute_delivery,
-                    execute_refill=args.execute_refill,
-                    execute_cleanup_flag=args.execute_cleanup,
-                )
+            results = supervise_profiles(
+                SessionLocal, workspaces, concurrency=args.concurrency, cursors=cursors,
+                execute_autopilot=args.execute_autopilot,
+                execute_delivery=args.execute_delivery,
+                execute_refill=args.execute_refill,
+                execute_cleanup_flag=args.execute_cleanup,
+            )
             output = results[workspaces[0]] if len(workspaces) == 1 else {"profiles": results}
             print(json.dumps(output, default=str), flush=True)
             if args.once:

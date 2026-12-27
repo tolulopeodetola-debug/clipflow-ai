@@ -1,3 +1,4 @@
+import { profileUrl } from "@/lib/profile-store";
 import { apiRequest } from "@/lib/api/client";
 
 import {
@@ -67,7 +68,7 @@ export function getPublishingReadyClips(
 export function getClipDownloadUrl(
   clipId: string,
 ): string {
-  return `${CLIP_API}/clips/${encodeURIComponent(
+  return profileUrl(`${CLIP_API}/clips/${encodeURIComponent(
     clipId,
-  )}/download`;
+  )}/download`);
 }

@@ -13,8 +13,9 @@ import re
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert
 
-from app.models import Workspace
+from app.models import Workspace, ContentProfile
 
 DEFAULT_PROFILE_SLUG = "default"
 DEFAULT_PROFILE_NAME = "Default Workspace"
@@ -65,24 +66,38 @@ def resolve_active_workspace(db, *, create_default: bool = True) -> Workspace | 
     if slug == DEFAULT_PROFILE_SLUG:
         if not create_default:
             return None
-        workspace = Workspace(name=DEFAULT_PROFILE_NAME, slug=DEFAULT_PROFILE_SLUG)
-        db.add(workspace)
-        db.flush()
-        return workspace
+        # Two tabs can bootstrap a fresh SQLite database simultaneously.
+        db.execute(insert(Workspace).values(name=DEFAULT_PROFILE_NAME, slug=slug)
+                   .on_conflict_do_nothing(index_elements=["slug"]))
+        return db.scalars(select(Workspace).where(Workspace.slug == slug)).one()
     raise HTTPException(status_code=404, detail=f"Content profile '{slug}' not found.")
 
 
 def active_workspace_filter_id(db) -> str | None:
     """Return the active workspace_id for list/query isolation.
 
-    Returns the resolved workspace ID whenever an explicit profile is selected OR
-    when the default workspace exists in the database. Returns None only in
-    legacy unit tests that created a non-default Workspace without HTTP headers.
+    Legacy installations may have a single unprofiled workspace. Never
+    return an unscoped result when there are multiple possible owners.
     """
     slug = get_active_profile_slug()
     workspace = db.scalars(select(Workspace).where(Workspace.slug == slug)).one_or_none()
     if workspace is not None:
         return workspace.id
-    if is_explicit_profile_request() or slug != DEFAULT_PROFILE_SLUG:
+    if (is_explicit_profile_request() or slug != DEFAULT_PROFILE_SLUG
+            or db.scalar(select(ContentProfile.workspace_id).limit(1))
+            or db.scalar(select(Workspace.id).offset(1).limit(1))):
         raise HTTPException(status_code=404, detail=f"Content profile '{slug}' not found.")
     return None
+
+
+def profile_active(db, workspace_id):
+    profile = db.get(ContentProfile, workspace_id, populate_existing=True)
+    return profile is None or profile.status == "active"
+
+
+def active_policy_workspace():
+    """SQL predicate shared by discovery, runtime readiness and handoff."""
+    from app.models import AutopilotPolicy
+    return AutopilotPolicy.workspace_id.not_in(
+        select(ContentProfile.workspace_id).where(ContentProfile.status != "active")
+    )

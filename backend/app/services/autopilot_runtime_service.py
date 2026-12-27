@@ -2,6 +2,7 @@ import logging
 
 from dataclasses import dataclass, asdict
 
+from app.services.profile_context import active_policy_workspace
 from sqlalchemy import select
 
 from app.models import AutopilotPolicy, ClipAutopilot
@@ -82,7 +83,7 @@ def load_autopilot_runtime_settings(
         policies = db.scalars(
             select(AutopilotPolicy)
             .where(
-                AutopilotPolicy.is_active.is_(True)
+                AutopilotPolicy.is_active.is_(True), active_policy_workspace()
             )
             .order_by(
                 AutopilotPolicy.workspace_id,

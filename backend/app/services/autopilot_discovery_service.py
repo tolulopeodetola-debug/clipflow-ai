@@ -1,6 +1,7 @@
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 
+from app.services.profile_context import active_policy_workspace
 from sqlalchemy import select, or_, and_, exists
 
 from app.services.autopilot_fairness import (
@@ -98,7 +99,9 @@ def discover_autopilot_work(
     db,
     *,
     limit=50,
- prefer_enrollment=False):
+    prefer_enrollment=False,
+    workspace_id=None,
+):
 
     """
     Discover potential autopilot work.
@@ -130,7 +133,9 @@ def discover_autopilot_work(
         policies = db.scalars(
             select(AutopilotPolicy)
             .where(
-                AutopilotPolicy.is_active.is_(True)
+                AutopilotPolicy.is_active.is_(True),
+                active_policy_workspace(),
+                AutopilotPolicy.workspace_id == workspace_id if workspace_id is not None else True,
             )
             .order_by(
                 AutopilotPolicy.workspace_id,

@@ -54,7 +54,10 @@ def claim(factory, workspace, plan_id, authorize):
         when = plan.planned_at.replace(tzinfo=timezone.utc)
         if plan.status != "planned" or when > now:
             raise DeliveryBlocked("Plan is inactive or not due.")
+        from app.services.profile_context import profile_active
         from app.services.worker_controls import publishing_paused
+        if not profile_active(db, workspace):
+            raise DeliveryBlocked("Content profile is paused or archived.")
         if publishing_paused(db.get(Destination, plan.destination_id).platform):
             raise DeliveryBlocked("Publishing paused by owner.")
         if authorize(db, plan) is not True:

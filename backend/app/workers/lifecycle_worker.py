@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 
 load_dotenv(dotenv_path=Path(__file__).resolve().parents[2] / ".env")
 
-from app.api.operator import owner
+from app.workers.profile_pool import add_concurrency_argument, run_profiles
 from app.db.init_db import init_db
 from app.db.session import SessionLocal
 from app.services.auto_sourcing_service import run_auto_sourcing
@@ -33,6 +33,7 @@ def main():
         action="store_true",
         help="Allow deleting verified expired files after writing audit tombstones",
     )
+    add_concurrency_argument(parser)
     args = parser.parse_args()
     init_db()
     from app.services.profiles_service import list_active_workspace_ids
@@ -42,19 +43,21 @@ def main():
     if not workspaces:
         print(json.dumps({"status": "no_workspace"}))
         return
-    per_profile = {}
-    for workspace in workspaces:
+
+    def cycle(workspace):
         with SessionLocal.begin() as db:
             refill_result = run_replenishment(db, workspace, dry_run=not args.execute_refill)
             cleanup_result = execute_cleanup(db, workspace, dry_run=not args.execute_cleanup)
             quarantine_result = execute_quarantine_purge(db, workspace, dry_run=not args.execute_cleanup)
         auto_sourcing_result = run_auto_sourcing(SessionLocal, workspace, dry_run=not args.execute_refill)
-        per_profile[workspace] = {
+        return {
             "refill": refill_result,
             "auto_sourcing": auto_sourcing_result,
             "cleanup": cleanup_result,
             "quarantine_purge": quarantine_result,
         }
+
+    per_profile = run_profiles(SessionLocal, workspaces, cycle, args.concurrency)
     output = per_profile[workspaces[0]] if len(workspaces) == 1 else {"profiles": per_profile}
     print(json.dumps(output, default=str))
 

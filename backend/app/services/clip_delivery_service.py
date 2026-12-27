@@ -3,7 +3,8 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.db.session import SessionLocal
-from app.models import ClipAsset, ProcessingJob
+from app.models import ClipAsset, ProcessingJob, Video
+from app.services.profile_context import active_workspace_filter_id
 
 from app.services.clip_library_service import (
     normalize_id,
@@ -123,8 +124,9 @@ def list_publishing_ready(
 
     with SessionLocal() as db:
 
+        workspace = active_workspace_filter_id(db)
         rows = db.execute(
-            clip_query()
+            clip_query().where(Video.workspace_id == workspace if workspace is not None else True)
             .where(
                 ClipAsset.review_status == "approved",
                 ClipAsset.quality_status.in_(

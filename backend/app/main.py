@@ -3,7 +3,8 @@ import re
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
+from app.api.profile_guard import require_media_owner
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -115,24 +116,24 @@ app.add_middleware(
 )
 
 
-app.include_router(videos_router)
-app.include_router(processing_router)
-app.include_router(transcription_router)
-app.include_router(moments_router)
-app.include_router(clips_router)
-app.include_router(quality_router)
-app.include_router(jobs_router)
+app.include_router(videos_router, dependencies=[Depends(require_media_owner)])
+app.include_router(processing_router, dependencies=[Depends(require_media_owner)])
+app.include_router(transcription_router, dependencies=[Depends(require_media_owner)])
+app.include_router(moments_router, dependencies=[Depends(require_media_owner)])
+app.include_router(clips_router, dependencies=[Depends(require_media_owner)])
+app.include_router(quality_router, dependencies=[Depends(require_media_owner)])
+app.include_router(jobs_router, dependencies=[Depends(require_media_owner)])
 
 from app.api.clip_library import router as clip_library_router
 from app.api.clip_delivery import router as clip_delivery_router
-app.include_router(clip_delivery_router)
-app.include_router(clip_library_router)
+app.include_router(clip_delivery_router, dependencies=[Depends(require_media_owner)])
+app.include_router(clip_library_router, dependencies=[Depends(require_media_owner)])
 
 from app.api.clip_reviews import router as clip_reviews_router
-app.include_router(clip_reviews_router)
+app.include_router(clip_reviews_router, dependencies=[Depends(require_media_owner)])
 
 from app.api.clip_metadata import router as clip_metadata_router
-app.include_router(clip_metadata_router)
+app.include_router(clip_metadata_router, dependencies=[Depends(require_media_owner)])
 
 
 @app.get("/")

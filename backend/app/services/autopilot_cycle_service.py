@@ -55,7 +55,9 @@ def run_autopilot_cycle(
     limit=50,
     dry_run=True,
     session_factory=None,
- prefer_enrollment=False):
+    prefer_enrollment=False,
+    workspace_id=None,
+):
 
     """
     Execute one bounded autonomous processing cycle.
@@ -103,6 +105,7 @@ def run_autopilot_cycle(
         items = discover_autopilot_work(
             session,
             limit=limit,
+            **({"workspace_id": workspace_id} if workspace_id is not None else {}),
             **(
                 {"prefer_enrollment": True}
                 if prefer_enrollment
@@ -295,5 +298,28 @@ def run_autopilot_cycle(
             asdict(outcome)
             for outcome in outcomes
         ],
+        "publishing_authorized": False,
+    }
+
+
+def run_profile_cycle(factory, workspace_id, *, limit, dry_run, after=None):
+    """Review and revisit approved clips for one profile, never publish."""
+    from app.services.autopilot_handoff_service import run_handoff_batch
+
+    if not workspace_id:
+        raise AutopilotCycleError("Select a workspace.")
+    review = run_autopilot_cycle(
+        session_factory=factory, workspace_id=workspace_id, limit=limit, dry_run=dry_run
+    )
+    if review["retry_persistence_failures"]:
+        raise AutopilotCycleError("Retry persistence failed. Handoffs stopped.")
+    handoffs = run_handoff_batch(
+        factory, workspace_id=workspace_id, limit=limit, dry_run=dry_run, after=after
+    )
+    return {
+        "dry_run": dry_run,
+        "processed_count": review["discovered"] if dry_run else review["processed"],
+        "failed": review["failed"],
+        "handoffs": handoffs,
         "publishing_authorized": False,
     }

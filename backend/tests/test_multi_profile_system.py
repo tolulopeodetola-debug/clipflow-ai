@@ -243,3 +243,42 @@ class MultiProfileSystemTests(unittest.TestCase):
         b17 = next(p for p in summary["profiles"] if p["slug"] == "brand-17")
         self.assertEqual(len(b17["stats"]["accounts"]), 5)
         self.assertTrue(all(a["handle"].startswith("brand17_") for a in b17["stats"]["accounts"]))
+
+    def test_foreign_media_and_mutations_are_hidden(self):
+        from sqlalchemy import select
+        from app.models import ClipAsset, ProcessingJob
+        profile = self.api.post(f"{API}/profiles", json={"name": "Other", "slug": "other"})
+        self.assertEqual(profile.status_code, 201, profile.text)
+        clip = self.db.scalar(select(ClipAsset.id))
+        job = self.db.scalar(select(ProcessingJob.id))
+        for method, route in [
+            ("GET", f"videos/{self.video_id}/file"),
+            ("POST", f"videos/{self.video_id}/process"),
+            ("GET", f"jobs/{job}"),
+            ("POST", f"jobs/{job}/retry"),
+            ("GET", f"clips/{clip}/download"),
+            ("POST", f"clips/{clip}/approve"),
+            ("GET", f"clips/{clip}/captions"),
+        ]:
+            with self.subTest(route=route):
+                response = self.api.request(method, f"{API}/{route}?profile=other", json={})
+                self.assertEqual(response.status_code, 404, response.text)
+        result = self.api.get(f"{API}/profiles").json()
+        self.assertIn("processing", [w["name"] for w in result["workers"]])
+        other = next(p for p in result["profiles"] if p["slug"] == "other")
+        self.assertEqual(other["stats"]["jobs"], {})
+
+    def test_operator_cycle_binds_review_and_handoff_to_selected_profile(self):
+        from unittest.mock import patch
+        profile = self.api.post(f"{API}/profiles", json={"name": "Other", "slug": "other"}).json()
+        with (patch("app.services.autopilot_cycle_service.discover_autopilot_work",
+                    return_value=[]) as discovery,
+              patch("app.services.autopilot_handoff_service.run_handoff_batch",
+                    return_value={"queued": 0, "blocked": 0}) as handoff):
+            result = self.api.post(f"{API}/operator/autopilot/run",
+                                   headers={"X-ClipFlow-Profile": "other"}, json={})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertFalse(result.json()["publishing_authorized"])
+        self.assertTrue(result.json()["dry_run"])
+        self.assertEqual(discovery.call_args.kwargs["workspace_id"], profile["id"])
+        self.assertEqual(handoff.call_args.kwargs["workspace_id"], profile["id"])

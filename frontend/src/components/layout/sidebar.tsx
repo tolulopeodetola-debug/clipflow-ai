@@ -132,7 +132,7 @@ export function Sidebar({
           className="block rounded-lg bg-zinc-900 p-3 hover:bg-zinc-800/80"
         >
           <p className="truncate text-sm font-medium text-zinc-200">
-            {active?.name ?? "Default Workspace"}
+            {active?.name ?? (activeSlug === "default" ? "Default Workspace" : activeSlug)}
           </p>
           <p className="mt-1 truncate text-xs text-zinc-500">
             {active ? `${active.category} · ${active.niche}` : "Multi-profile V2"}

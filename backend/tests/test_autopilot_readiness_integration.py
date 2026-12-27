@@ -726,6 +726,26 @@ class TestAutopilotReadinessIntegration(unittest.TestCase):
         self.db.commit()
         return run_handoff_batch(sessionmaker(self.engine), limit=5, dry_run=dry_run)
 
+    def test_handoff_batch_limits_work_to_selected_profile(self):
+        self.prepare_approved()
+        self.db.commit()
+        factory = sessionmaker(self.engine)
+        other = run_handoff_batch(factory, workspace_id=str(uuid4()), limit=1, dry_run=False)
+        self.assertEqual(other["queued"], 0)
+        self.assertEqual(self.count(PublishingHandoff), 0)
+        own = run_handoff_batch(factory, workspace_id=self.workspace.id, limit=1, dry_run=True)
+        self.assertEqual(own["planned"], 1)
+
+    def test_paused_profile_blocks_new_delivery_claim(self):
+        from app.models import ContentProfile
+        from app.services.delivery_journal import claim, DeliveryBlocked, latest
+        args = self.due_plan()
+        self.db.add(ContentProfile(workspace_id=args[1], status="paused"))
+        self.db.commit()
+        with self.assertRaisesRegex(DeliveryBlocked, "paused"):
+            claim(*args, lambda db, plan: self.fail("authorization reached"))
+        self.assertIsNone(latest(self.db, args[2]))
+
     def test_handoff_dry_run_and_replay(self):
         self.prepare_approved()
         self.assertEqual(self.batch(True)["planned"], 1)

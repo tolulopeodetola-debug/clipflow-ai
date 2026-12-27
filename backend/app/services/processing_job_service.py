@@ -2,10 +2,10 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select, update, text
+from sqlalchemy import select, update, text, func
 
 from app.db.session import SessionLocal
-from app.models import Video, ProcessingJob
+from app.models import ContentProfile, ProcessingJob, Video, Workspace
 
 
 ACTIVE_STATUSES = ("queued", "running")
@@ -175,38 +175,77 @@ def list_jobs(video_id: str | None = None, db=None) -> list[dict]:
         return [serialize_job(job) for job in jobs]
 
 
-def claim_next_job() -> dict | None:
+def _running_workspaces(db):
+    return db.scalars(
+        select(Video.workspace_id).join(ProcessingJob, ProcessingJob.video_id == Video.id)
+        .where(ProcessingJob.status == "running")
+    ).all()
+
+
+def _next_profile_job(db, excluded):
+    # Least recently served brand first, FIFO within each brand.
+    history = (
+        select(Video.workspace_id, func.max(ProcessingJob.started_at).label("last_start"))
+        .join(ProcessingJob, ProcessingJob.video_id == Video.id)
+        .where(ProcessingJob.started_at.is_not(None))
+        .group_by(Video.workspace_id).subquery()
+    )
+    return db.execute(
+        select(ProcessingJob, Workspace.id, Workspace.slug, ContentProfile.max_clips_per_video)
+        .join(Video, Video.id == ProcessingJob.video_id)
+        .join(Workspace, Workspace.id == Video.workspace_id)
+        .outerjoin(ContentProfile, ContentProfile.workspace_id == Video.workspace_id)
+        .outerjoin(history, history.c.workspace_id == Video.workspace_id)
+        .where(
+            ProcessingJob.status == "queued",
+            Video.workspace_id.not_in(excluded),
+            ContentProfile.status.is_(None) | (ContentProfile.status == "active"),
+        )
+        .order_by(history.c.last_start.asc().nulls_first(),
+                  ProcessingJob.created_at.asc(), ProcessingJob.id.asc())
+        .limit(1)
+    ).one_or_none()
+
+
+def preview_claims(capacity: int = 1) -> dict:
+    """Read the current queue without locking the worker, recovering or starting jobs."""
+    from app.services.worker_controls import paused
 
     with SessionLocal() as db:
+        db.execute(text("BEGIN"))
+        running = _running_workspaces(db)
+        excluded = list(running)
+        generation_paused = paused("generation")
+        planned = []
+        while not generation_paused and len(excluded) < capacity:
+            row = _next_profile_job(db, excluded)
+            if row is None:
+                break
+            job, workspace_id, slug, _ = row
+            planned.append({"profile": slug, "job_id": job.id})
+            excluded.append(workspace_id)
+        return {"dry_run": True, "concurrency": capacity, "running": len(running),
+                "generation_paused": generation_paused, "planned": planned}
 
+
+def claim_next_job(capacity: int = 1) -> dict | None:
+    from app.services.worker_controls import paused
+
+    with SessionLocal() as db:
+        # BEGIN IMMEDIATE serializes all capacity checks and the claim itself.
         begin_queue_transaction(db)
-
-        from app.services.worker_controls import paused
         if paused("generation"):
             return None
-
-        running_job = db.scalar(
-            select(ProcessingJob.id)
-            .where(ProcessingJob.status == "running")
-            .limit(1)
-        )
-
-        if running_job is not None:
+        running = _running_workspaces(db)
+        if len(running) >= capacity:
+            return None
+        row = _next_profile_job(db, running)
+        if row is None:
             return None
 
-        job = db.scalar(
-            select(ProcessingJob)
-            .where(ProcessingJob.status == "queued")
-            .order_by(
-                ProcessingJob.created_at.asc(),
-                ProcessingJob.id.asc(),
-            )
-            .limit(1)
-        )
-
-        if job is None:
-            return None
-
+        job, workspace_id, slug, clip_limit = row
+        if clip_limit is not None and job.attempt_count == 0:
+            job.max_clips = min(job.max_clips, clip_limit)
         job.status = "running"
         job.current_stage = "starting"
         job.progress = 0
@@ -222,7 +261,8 @@ def claim_next_job() -> dict | None:
 
         db.commit()
 
-        return result
+        # Internal routing data only. Public job responses use serialize_job.
+        return {**result, "workspace_id": workspace_id, "profile_slug": slug}
 
 
 def update_job_progress(

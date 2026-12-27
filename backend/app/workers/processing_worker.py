@@ -1,5 +1,7 @@
 import argparse
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 import fcntl
+import json
 import logging
 import signal
 import threading
@@ -13,10 +15,15 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(dotenv_path=BACKEND_DIR / ".env")
 
 from app.db.init_db import init_db
-from app.db.session import engine
+from app.workers.profile_pool import add_concurrency_argument
+from app.db.session import engine, SessionLocal
+from app.services.worker_health import record_heartbeat
+from app.services.profile_context import use_profile
+from app.services.scoring_policy_service import ensure_default_policy
 
 from app.services.processing_job_service import (
     claim_next_job,
+    preview_claims,
     get_job,
     fail_job,
     recover_interrupted_jobs,
@@ -73,9 +80,8 @@ def acquire_worker_lock():
             )
 
 
-def process_next_job():
-
-    job = claim_next_job()
+def process_next_job(capacity=1):
+    job = claim_next_job(capacity)
 
     if job is None:
         return False
@@ -91,7 +97,11 @@ def process_next_job():
 
     try:
 
-        result = execute_pipeline(job_id)
+        with use_profile(job["profile_slug"]):
+            # Also cover workspaces created before scoring was initialized.
+            with SessionLocal.begin() as db:
+                ensure_default_policy(db, job["workspace_id"])
+            result = execute_pipeline(job_id)
 
         current_job = get_job(job_id)
 
@@ -128,11 +138,41 @@ def process_next_job():
     return True
 
 
+@contextmanager
+def processing_health(concurrency):
+    finished = threading.Event()
+
+    def report(status):
+        try:
+            with SessionLocal.begin() as db:
+                record_heartbeat(db, "processing", status=status,
+                                 metadata={"concurrency": concurrency})
+        except Exception:
+            logger.exception("Cannot update processing heartbeat")
+
+    def monitor():
+        while not finished.wait(45):
+            report("healthy")
+
+    report("healthy")
+    thread = threading.Thread(target=monitor, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        finished.set()
+        thread.join()
+        report("stopped")
+
+
 def run_worker(
     stop_event,
     poll_interval=DEFAULT_POLL_INTERVAL,
     once=False,
+    concurrency=1,
 ):
+    if concurrency not in range(1, 5):
+        raise ValueError("Concurrency must be 1–4")
 
     if poll_interval <= 0:
         raise ValueError(
@@ -156,15 +196,20 @@ def run_worker(
                 "ClipFlow processing worker started."
             )
 
-            while not stop_event.is_set():
+            if once:
+                if not stop_event.is_set():
+                    process_next_job()
+                return
 
-                processed = process_next_job()
-
-                if once:
-                    break
-
-                if not processed:
-                    stop_event.wait(poll_interval)
+            with processing_health(concurrency), ThreadPoolExecutor(max_workers=concurrency) as pool:
+                pending = set()
+                while not stop_event.is_set():
+                    while len(pending) < concurrency and not stop_event.is_set():
+                        pending.add(pool.submit(process_next_job, concurrency))
+                    done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                    results = [future.result() for future in done]
+                    if not any(results):
+                        stop_event.wait(poll_interval)
 
         finally:
 
@@ -194,12 +239,20 @@ def main():
         help="Seconds between empty-queue checks.",
     )
 
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Preview the next available slots and exit without processing.")
+    add_concurrency_argument(parser)
     args = parser.parse_args()
 
     if args.poll_interval <= 0:
         parser.error(
             "--poll-interval must be greater than zero"
         )
+
+    if args.dry_run:
+        init_db()
+        print(json.dumps(preview_claims(args.concurrency)))
+        return 0
 
     logging.basicConfig(
         level=logging.INFO,
@@ -235,6 +288,7 @@ def main():
             stop_event=stop_event,
             poll_interval=args.poll_interval,
             once=args.once,
+            concurrency=args.concurrency,
         )
 
     except WorkerAlreadyRunningError as exc:

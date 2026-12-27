@@ -44,7 +44,7 @@ export function AppShell({
           ? event.detail
           : getActiveProfileSlug();
       setActiveSlug(nextSlug);
-      void queryClient.invalidateQueries();
+      void queryClient.resetQueries();
     };
     window.addEventListener(PROFILE_CHANGE_EVENT, sync);
     return () => window.removeEventListener(PROFILE_CHANGE_EVENT, sync);
@@ -69,8 +69,7 @@ export function AppShell({
   });
 
   const activeProfile =
-    profilesQuery.data?.profiles.find((p) => p.slug === activeSlug) ??
-    profilesQuery.data?.profiles[0];
+    profilesQuery.data?.profiles.find((p) => p.slug === activeSlug);
 
   useEffect(() => {
     let nextUpdate = 0;
@@ -162,6 +161,9 @@ export function AppShell({
                 onChange={(e) => setActiveProfileSlug(e.target.value)}
                 className="max-w-[240px] rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-sm text-zinc-100 outline-none focus:border-indigo-500"
               >
+                {!activeProfile && activeSlug !== "default" && (
+                  <option value={activeSlug} disabled>{activeSlug} · {profilesQuery.isPending ? "Loading" : "Unavailable"}</option>
+                )}
                 {(profilesQuery.data?.profiles ?? [
                   { slug: "default", name: "Default Workspace", category: "Workspace", stats: { connected_accounts_count: 0, destinations_count: 0 } },
                 ]).map((p) => (
@@ -226,8 +228,10 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="mx-auto max-w-[1600px] p-5 md:p-8">
-          {children}
+        <main key={activeSlug} className="mx-auto max-w-[1600px] p-5 md:p-8">
+          {profilesQuery.data && !activeProfile ? (
+            <p role="alert">This profile is unavailable. Select another profile to continue.</p>
+          ) : children}
         </main>
 
       </div>

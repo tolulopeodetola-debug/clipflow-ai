@@ -1,3 +1,4 @@
+import { getActiveProfileSlug, profileUrl } from "@/lib/profile-store";
 import type {
   ClipScoringResponse,
 } from "./clip-scoring-types";
@@ -75,6 +76,7 @@ async function request<T>(
   const response = await fetch(
     `${CLIP_API}${path}`,
     {
+      headers: { "X-ClipFlow-Profile": getActiveProfileSlug() },
       cache: "no-store",
       signal,
     },
@@ -115,10 +117,10 @@ export function getPreviewUrl(
     return undefined;
   }
 
-  return new URL(
+  return profileUrl(new URL(
     clip.preview_url,
     `${API_ROOT}/`,
-  ).toString();
+  ).toString());
 }
 
 export function getClipScoring(

@@ -104,6 +104,15 @@ class TestAutopilotDiscoveryService(unittest.TestCase):
             items[0].lifecycle_id
         )
 
+    def test_only_active_requested_brand_is_discovered(self):
+        from app.models import ContentProfile
+        self.prepare_eligible_score()
+        self.assertTrue(discover_autopilot_work(self.db, workspace_id=self.workspace.id))
+        self.assertEqual(discover_autopilot_work(self.db, workspace_id="other"), [])
+        self.db.add(ContentProfile(workspace_id=self.workspace.id, status="paused"))
+        self.db.flush()
+        self.assertEqual(self.discover(), [])
+
     def test_03_pending_deadline_not_due(self):
 
         deadline = self.prepare_deadline()

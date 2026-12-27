@@ -39,6 +39,11 @@ def record_heartbeat(
     if worker_name not in KNOWN_WORKERS:
         raise ValueError(f"Unknown worker: {worker_name}")
     now = now or datetime.now(timezone.utc)
+    # Concurrent first passes can race to create the shared heartbeat.
+    if db.get_bind().dialect.name == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+        db.execute(insert(WorkerHeartbeat).values(worker_name=worker_name)
+                   .on_conflict_do_nothing(index_elements=["worker_name"]))
     row = db.get(WorkerHeartbeat, worker_name)
     if row is None:
         row = WorkerHeartbeat(worker_name=worker_name)

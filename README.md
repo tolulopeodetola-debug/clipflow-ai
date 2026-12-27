@@ -25,6 +25,26 @@ In frontend/ run `npm ci` then `npm run dev`. Defaults target loopback ports 300
 
 Processing is separate. After authorizing model downloads and any API spend, run `.venv/bin/python -m app.workers.processing_worker` in backend/ against an isolated queue. First transcription can fetch Whisper small. Leave automation and live providers disabled during baseline checks.
 
+## Running multiple profiles
+
+Use **Profiles** to create or resume each brand. Select a different profile in each browser tab. Each tab keeps its own selection across reloads. A fresh tab defaults to the default workspace unless the browser copied an opener's session. The profile cards show queued, running, failed and interrupted jobs plus recent supervisor status.
+
+From `backend/`, preview the next two processing slots without starting jobs, downloading models, recording heartbeats or changing attempts.
+
+```sh
+.venv/bin/python -m app.workers.processing_worker --dry-run --concurrency 2
+```
+
+After approving model use and reviewing the queue, start **one** processing worker for this library. The command below executes jobs and may use configured providers.
+
+```sh
+.venv/bin/python -m app.workers.processing_worker --concurrency 2
+```
+
+The range is 1–4, with 1 as the default. A profile uses at most one processing slot. A second slot needs a different eligible profile. Pausing or archiving prevents new claims and leaves queued jobs intact. Let current jobs finish before restarting. A restart marks interrupted attempts for manual retry. The processing worker's `--once` still runs at most one job.
+
+For a separate preview of review, internal handoff, delivery and lifecycle work on an isolated, uncredentialed installation, use `.venv/bin/python -m app.workers.supervisor --once --concurrency 2`. The supervisor writes local operational records and can perform configured discovery lookups. Use one supervisor per library. Keep overlapping standalone passes off. [Concurrency audit, limits and tests](docs/Profile-concurrency.md).
+
 ## Workspace branding
 
 Export `CLIPFLOW_WATERMARKS='{"default":"@YourHandle"}'` in the processing worker environment to opt in. Keys are workspace slugs. Omitted workspaces render without a mark. Handles accept 1–24 ASCII letters, digits, spaces and @ . _ - characters. Invalid configured text fails the render. A padded 720×1280 frame preserves the complete source and the caption layout. Branding affects future renders only.
@@ -33,7 +53,7 @@ Export `CLIPFLOW_WATERMARKS='{"default":"@YourHandle"}'` in the processing worke
 
 In a disposable backend copy with external credentials unset run `.venv/bin/python -m unittest discover -s tests -q`. Tests build local Alembic databases and synthetic assets. No private database, model download or existing storage is required. Expected failure-injection traces can appear in a passing run. Check the process exit code and final summary.
 
-In frontend/ use Node 26 as recorded in docs/runtime-versions.txt. Run `npm test`, `npm run lint`, `node_modules/.bin/tsc --noEmit --incremental false` and `npm run build`. The default production build uses Webpack. `npm run build:turbo` retains the Turbopack path for hosts that permit worker port binding. Node tests cover download policy and display helpers. Browser workflows still need validation.
+In frontend/ use Node 26 as recorded in docs/runtime-versions.txt. Run `npm test`, `npm run lint`, `node_modules/.bin/tsc --noEmit --incremental false` and `npm run build`. The default production build uses Webpack. `npm run build:turbo` retains the Turbopack path for hosts that permit worker port binding. Node tests cover download policy, display helpers, per-tab selection and profile-specific media URLs. Browser workflows still need validation.
 
 ## Internal handoff
 
@@ -85,14 +105,14 @@ Schedule also checks planned files locally across all six V1 platforms (`POST /a
 ## Lifecycle, delivery workers, supervisor and restore drill
 
 - Run `.venv/bin/python -m app.workers.supervisor --once` in backend/ for a single unified dry-run pass across autopilot, delivery and lifecycle workers with live heartbeat recording in `worker_heartbeats` and alert monitoring in `operational_alerts`.
-- Individual workers (`app.workers.lifecycle_worker`, `app.workers.delivery_worker`, `app.workers.autopilot_worker`, `app.workers.processing_worker`) also run standalone; all default to read-only dry-run mode unless explicit `--execute*` flags (and `CLIPFLOW_LIVE_PUBLISHING_ENABLED=1` for remote dispatch) are provided.
+- Standalone lifecycle, delivery, panel, feedback and autopilot workers preview by default. Remote dispatch requires separate authorization and live publishing configuration. Processing executes by default. Use its explicit `--dry-run` for a queue preview.
 - Framing & audio polish: `CLIPFLOW_FRAMING_MODE=pad|blur_fill|smart_crop` and `CLIPFLOW_AUDIO_LOUDNORM=0|1`, plus inline subtitle typo editing & re-render via `GET/PUT /api/v1/clips/{clip_id}/captions`.
 - Run `.venv/bin/python -m scripts.backup_restore_drill` to verify an isolated online SQLite backup and SHA-256 media parity.
 - See `backend/.env.example` for all optional provider credentials (OpenAI, Whisper API, YouTube OAuth/Discovery, Google Drive, Meta Graph/Threads, X, R2/S3 media staging and HTTPS alert webhook). Secrets stay strictly server-side or in macOS Keychain.
 
 ## Optional offline workload
 
-In a disposable backend copy with external credentials unset, run the following command. Five generated inputs are processed in a temporary workspace. Allow time and disk space for 50 FFmpeg renders. The transcript, selected intervals and scoring responses are synthetic. This drill measures local pipeline behavior only.
+In a disposable backend copy with external credentials unset, run the following command. Five generated inputs are processed in a temporary workspace. Allow time and disk space for 50 FFmpeg renders and a separate two-profile check. Append `-k two_profile` to run only the concurrent render check. The transcript, selected intervals and scoring responses are synthetic. This drill measures local pipeline behavior only.
 
 ```sh
 .venv/bin/python -m unittest discover -s tests -p workload_50.py -q

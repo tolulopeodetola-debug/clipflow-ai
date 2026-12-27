@@ -33,7 +33,33 @@ def get_client():
     return OpenAI(api_key=api_key)
 
 
-def validate_candidate(candidate, video_duration):
+def _profile_clipping_rules(video_id: str) -> dict:
+    """Load profile-specific clipping bounds and editorial criteria when available."""
+    try:
+        from sqlalchemy import select
+        from app.db.session import SessionLocal
+        from app.models import ContentProfile, Video
+
+        with SessionLocal() as db:
+            profile = db.scalar(
+                select(ContentProfile)
+                .join(Video, Video.workspace_id == ContentProfile.workspace_id)
+                .where(Video.id == video_id)
+            )
+            if profile is None:
+                return {}
+            return {
+                "niche": profile.niche,
+                "category": profile.category,
+                "min_clip_seconds": int(profile.min_clip_seconds),
+                "max_clip_seconds": int(profile.max_clip_seconds),
+                "selection_criteria": (profile.selection_criteria or "").strip(),
+            }
+    except Exception:
+        return {}
+
+
+def validate_candidate(candidate, video_duration, *, min_seconds: int | None = None, max_seconds: int | None = None):
     try:
         start = float(candidate["start"])
         end = float(candidate["end"])
@@ -46,8 +72,11 @@ def validate_candidate(candidate, video_duration):
     if start < 0 or end > video_duration:
         return None
 
-    min_dur = 12 if video_duration < 60 else 30
-    if duration < min_dur or duration > 90:
+    min_dur = min_seconds if min_seconds is not None else (12 if video_duration < 60 else 30)
+    max_dur = max_seconds if max_seconds is not None else 90
+    if video_duration < min_dur:
+        min_dur = min(min_dur, 12)
+    if duration < min_dur or duration > max_dur:
         return None
 
     if not 1 <= score <= 100:
@@ -135,8 +164,19 @@ def detect_moments(video_id: str):
             detail="Transcript contains no readable text.",
         )
 
-    min_prompt = 12 if video_duration < 60 else 30
-    max_prompt = int(min(90, max(35, video_duration)))
+    rules = _profile_clipping_rules(video_id)
+    min_prompt = rules.get("min_clip_seconds") or (12 if video_duration < 60 else 30)
+    max_prompt = rules.get("max_clip_seconds") or int(min(90, max(35, video_duration)))
+    if video_duration < min_prompt:
+        min_prompt = 12
+    max_prompt = int(min(max_prompt, max(min_prompt + 5, video_duration)))
+    niche_block = ""
+    if rules.get("niche") or rules.get("selection_criteria"):
+        niche_block = (
+            f"\nCONTENT PROFILE BRAND:\n"
+            f"- Category / Niche: {rules.get('category', '')} · {rules.get('niche', '')}\n"
+            f"- Editorial Selection Criteria: {rules.get('selection_criteria') or 'Prioritize high-retention moments.'}\n"
+        )
     prompt = f"""
 You are an expert short-form video editor and content strategist.
 
@@ -145,7 +185,7 @@ standalone moments that could become engaging TikTok videos, Instagram
 Reels, Facebook Reels, and YouTube Shorts.
 
 VIDEO DURATION: {video_duration:.2f} seconds
-
+{niche_block}
 YOUR TASK:
 Find up to 10 strong clip candidates. Do not force 10 candidates if
 the content does not support that many.
@@ -248,7 +288,12 @@ TIMESTAMPED TRANSCRIPT:
             if not isinstance(candidate, dict):
                 continue
 
-            validated = validate_candidate(candidate, video_duration)
+            validated = validate_candidate(
+                candidate,
+                video_duration,
+                min_seconds=rules.get("min_clip_seconds"),
+                max_seconds=rules.get("max_clip_seconds"),
+            )
 
             if validated:
                 candidates.append(validated)

@@ -179,6 +179,7 @@ def list_clips(
     sort_by="newest",
     page=1,
     page_size=20,
+    db=None,
 ):
 
     query = clip_query()
@@ -267,14 +268,21 @@ def list_clips(
         "shortest": ClipAsset.duration_seconds.asc(),
     }
 
-    with SessionLocal() as db:
+    from contextlib import nullcontext
+    from app.services.profile_context import active_workspace_filter_id
 
-        total = db.scalar(
+    ctx = nullcontext(db) if db is not None else SessionLocal()
+    with ctx as session:
+        ws_id = active_workspace_filter_id(session)
+        if ws_id is not None:
+            query = query.where(Video.workspace_id == ws_id)
+
+        total = session.scalar(
             select(func.count())
             .select_from(query.subquery())
         )
 
-        rows = db.execute(
+        rows = session.execute(
             query
             .order_by(
                 sorting[sort_by],
@@ -327,28 +335,39 @@ def get_clip(clip_id):
 
 
 def get_clip_stats():
+    from app.services.profile_context import active_workspace_filter_id
 
     with SessionLocal() as db:
+        ws_id = active_workspace_filter_id(db)
 
-        total_candidates = db.scalar(
+        cand_q = (
             select(func.count())
             .select_from(Candidate)
+            .join(ProcessingJob, Candidate.processing_job_id == ProcessingJob.id)
+            .join(Video, ProcessingJob.video_id == Video.id)
         )
+        clip_base = (
+            select(ClipAsset.id)
+            .join(Candidate, ClipAsset.candidate_id == Candidate.id)
+            .join(ProcessingJob, Candidate.processing_job_id == ProcessingJob.id)
+            .join(Video, ProcessingJob.video_id == Video.id)
+        )
+        if ws_id is not None:
+            cand_q = cand_q.where(Video.workspace_id == ws_id)
+            clip_base = clip_base.where(Video.workspace_id == ws_id)
+
+        total_candidates = db.scalar(cand_q) or 0
+        scoped_clip_ids = clip_base.subquery()
 
         total_clips = db.scalar(
-            select(func.count())
-            .select_from(ClipAsset)
-        )
+            select(func.count()).select_from(scoped_clip_ids)
+        ) or 0
 
         rendered_candidates = db.scalar(
-            select(
-                func.count(
-                    func.distinct(
-                        ClipAsset.candidate_id
-                    )
-                )
+            select(func.count(func.distinct(ClipAsset.candidate_id))).where(
+                ClipAsset.id.in_(select(scoped_clip_ids.c.id))
             )
-        )
+        ) or 0
 
         review_counts = {
             "not_ready": 0,
@@ -362,6 +381,7 @@ def get_clip_stats():
                 ClipAsset.review_status,
                 func.count(),
             )
+            .where(ClipAsset.id.in_(select(scoped_clip_ids.c.id)))
             .group_by(ClipAsset.review_status)
         ):
 
@@ -378,6 +398,7 @@ def get_clip_stats():
                 ClipAsset.quality_status,
                 func.count(),
             )
+            .where(ClipAsset.id.in_(select(scoped_clip_ids.c.id)))
             .group_by(ClipAsset.quality_status)
         ):
 
@@ -391,7 +412,7 @@ def get_clip_stats():
                     ),
                     0,
                 )
-            )
+            ).where(ClipAsset.id.in_(select(scoped_clip_ids.c.id)))
         )
 
         total_bytes = db.scalar(
@@ -402,7 +423,7 @@ def get_clip_stats():
                     ),
                     0,
                 )
-            )
+            ).where(ClipAsset.id.in_(select(scoped_clip_ids.c.id)))
         )
 
     return {
@@ -475,6 +496,13 @@ def list_candidates(
         query = query.where(~has_asset)
 
     with SessionLocal() as db:
+        from app.services.profile_context import active_workspace_filter_id
+
+        ws_id = active_workspace_filter_id(db)
+        if ws_id is not None:
+            query = query.join(Video, ProcessingJob.video_id == Video.id).where(
+                Video.workspace_id == ws_id
+            )
 
         total = db.scalar(
             select(func.count())

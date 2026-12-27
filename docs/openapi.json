@@ -4481,6 +4481,229 @@
           }
         }
       }
+    },
+    "/api/v1/profiles": {
+      "get": {
+        "tags": [
+          "Content profiles"
+        ],
+        "summary": "Get Profiles",
+        "operationId": "get_profiles_api_v1_profiles_get",
+        "parameters": [
+          {
+            "name": "include_archived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Archived"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Content profiles"
+        ],
+        "summary": "Create Content Profile",
+        "operationId": "create_content_profile_api_v1_profiles_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProfileBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/profiles/presets": {
+      "get": {
+        "tags": [
+          "Content profiles"
+        ],
+        "summary": "Get Profile Presets",
+        "operationId": "get_profile_presets_api_v1_profiles_presets_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/profiles/{profile_ref}": {
+      "get": {
+        "tags": [
+          "Content profiles"
+        ],
+        "summary": "Get Content Profile",
+        "operationId": "get_content_profile_api_v1_profiles__profile_ref__get",
+        "parameters": [
+          {
+            "name": "profile_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Profile Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Content profiles"
+        ],
+        "summary": "Update Content Profile",
+        "operationId": "update_content_profile_api_v1_profiles__profile_ref__put",
+        "parameters": [
+          {
+            "name": "profile_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Profile Ref"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Content profiles"
+        ],
+        "summary": "Delete Content Profile",
+        "operationId": "delete_content_profile_api_v1_profiles__profile_ref__delete",
+        "parameters": [
+          {
+            "name": "profile_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Profile Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4855,6 +5078,244 @@
           "external_account_id"
         ],
         "title": "ConnectDestination"
+      },
+      "CreateProfileBody": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Category",
+            "default": "Custom Niche"
+          },
+          "niche": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Niche"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "seed_creators": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Seed Creators"
+          },
+          "seed_channels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Seed Channels"
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
+          "min_clip_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 90.0,
+                "minimum": 10.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Clip Seconds"
+          },
+          "max_clip_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 180.0,
+                "minimum": 15.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Clip Seconds"
+          },
+          "max_clips_per_video": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Clips Per Video"
+          },
+          "selection_criteria": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection Criteria"
+          },
+          "watermark_handle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 24
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watermark Handle"
+          },
+          "framing_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pad",
+                  "blur_fill",
+                  "smart_crop"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Framing Mode"
+          },
+          "caption_style": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "bold_yellow",
+                  "clean_white",
+                  "neon_cyan",
+                  "minimal_lower"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption Style"
+          },
+          "audio_loudnorm": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Loudnorm"
+          },
+          "daily_post_target": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 50.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Post Target"
+          },
+          "review_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "human_review",
+                  "hybrid_autopilot",
+                  "full_autopilot"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Mode"
+          },
+          "auto_sourcing_enabled": {
+            "type": "boolean",
+            "title": "Auto Sourcing Enabled",
+            "default": false
+          },
+          "auto_sourcing_inactivity_days": {
+            "type": "integer",
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Auto Sourcing Inactivity Days",
+            "default": 3
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "CreateProfileBody"
       },
       "CreatorSearch": {
         "properties": {
@@ -5799,6 +6260,290 @@
           "observed_at"
         ],
         "title": "SnapshotInput"
+      },
+      "UpdateProfileBody": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "niche": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Niche"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "paused",
+                  "archived"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "seed_creators": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed Creators"
+          },
+          "seed_channels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed Channels"
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
+          "min_clip_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 90.0,
+                "minimum": 10.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Clip Seconds"
+          },
+          "max_clip_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 180.0,
+                "minimum": 15.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Clip Seconds"
+          },
+          "max_clips_per_video": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Clips Per Video"
+          },
+          "selection_criteria": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection Criteria"
+          },
+          "watermark_handle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 24
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watermark Handle"
+          },
+          "clear_watermark": {
+            "type": "boolean",
+            "title": "Clear Watermark",
+            "default": false
+          },
+          "framing_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pad",
+                  "blur_fill",
+                  "smart_crop"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Framing Mode"
+          },
+          "caption_style": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "bold_yellow",
+                  "clean_white",
+                  "neon_cyan",
+                  "minimal_lower"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption Style"
+          },
+          "audio_loudnorm": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Loudnorm"
+          },
+          "daily_post_target": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 50.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Post Target"
+          },
+          "review_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "human_review",
+                  "hybrid_autopilot",
+                  "full_autopilot"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Mode"
+          },
+          "auto_sourcing_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Sourcing Enabled"
+          },
+          "auto_sourcing_inactivity_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 30.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Sourcing Inactivity Days"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "UpdateProfileBody"
       },
       "ValidationError": {
         "properties": {

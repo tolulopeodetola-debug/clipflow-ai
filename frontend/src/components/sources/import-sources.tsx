@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api/client";
 import { appConfig } from "@/config/app";
+import { getActiveProfileSlug } from "@/lib/profile-store";
 import { formatStatus } from "@/utils/format";
 
 type Result = {row:number; status:string; detail?:string; total?:number; video_id?:string; job_id?:string};
@@ -30,7 +31,13 @@ function splitLinks(raw: string): string[] {
 
 async function acquire(body: FormData, receive: (result: Result) => void) {
   const response = await fetch(appConfig.apiBaseUrl.replace(/\/$/, "") + "/sources/acquire", {
-    method: "POST", headers: {"X-ClipFlow-Import":"authorized"}, body, cache:"no-store",
+    method: "POST",
+    headers: {
+      "X-ClipFlow-Import": "authorized",
+      "X-ClipFlow-Profile": getActiveProfileSlug(),
+    },
+    body,
+    cache: "no-store",
   });
   if (!response.ok || !response.body) {
     const error = await response.json().catch(() => null);

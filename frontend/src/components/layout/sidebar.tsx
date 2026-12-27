@@ -3,10 +3,13 @@
 import Link from "next/link";
 
 import { usePathname } from "next/navigation";
-
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Scissors } from "lucide-react";
 
 import { navigation } from "@/config/navigation";
+import { apiRequest } from "@/lib/api/client";
+import { getActiveProfileSlug, PROFILE_CHANGE_EVENT } from "@/lib/profile-store";
 
 export function Sidebar({
   onNavigate,
@@ -14,6 +17,24 @@ export function Sidebar({
   onNavigate?: () => void;
 }) {
   const pathname = usePathname();
+  const [activeSlug, setActiveSlug] = useState<string>(() => getActiveProfileSlug());
+
+  useEffect(() => {
+    const onChange = () => setActiveSlug(getActiveProfileSlug());
+    window.addEventListener(PROFILE_CHANGE_EVENT, onChange);
+    return () => window.removeEventListener(PROFILE_CHANGE_EVENT, onChange);
+  }, []);
+
+  const profilesQuery = useQuery({
+    queryKey: ["profiles"],
+    queryFn: ({ signal }) =>
+      apiRequest<{
+        profiles: { slug: string; name: string; category: string; niche: string }[];
+      }>("/profiles", { signal }),
+    refetchInterval: 60000,
+    retry: false,
+  });
+  const active = profilesQuery.data?.profiles.find((p) => p.slug === activeSlug);
 
   return (
     <aside className="flex h-full w-64 flex-col border-r border-zinc-800 bg-zinc-950">
@@ -105,14 +126,18 @@ export function Sidebar({
       </div>
 
       <div className="border-t border-zinc-800 p-4">
-        <div className="rounded-lg bg-zinc-900 p-3">
-          <p className="text-sm font-medium text-zinc-200">
-            Default Workspace
+        <Link
+          href="/profiles"
+          onClick={onNavigate}
+          className="block rounded-lg bg-zinc-900 p-3 hover:bg-zinc-800/80"
+        >
+          <p className="truncate text-sm font-medium text-zinc-200">
+            {active?.name ?? "Default Workspace"}
           </p>
-          <p className="mt-1 text-xs text-zinc-500">
-            Local development · V1
+          <p className="mt-1 truncate text-xs text-zinc-500">
+            {active ? `${active.category} · ${active.niche}` : "Multi-profile V2"}
           </p>
-        </div>
+        </Link>
       </div>
     </aside>
   );

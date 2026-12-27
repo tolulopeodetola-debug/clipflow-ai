@@ -62,6 +62,7 @@ from app.models.destination_connection import DestinationConnection
 from app.models.worker_health import WorkerHeartbeat, OperationalAlert
 from app.models.test_crowd import PanelSession, PanelVote, QuarantinedClip
 from app.models.auto_sourcing import AutoSourcingConfig, AutoSourcingRun
+from app.models.content_profile import ContentProfile
 __all__ += ["MetricSnapshot", "ReplenishmentRun", "CleanupEvent", "DestinationConnection",
             "WorkerHeartbeat", "OperationalAlert", "PanelSession", "PanelVote", "QuarantinedClip",
-            "AutoSourcingConfig", "AutoSourcingRun"]
+            "AutoSourcingConfig", "AutoSourcingRun", "ContentProfile"]

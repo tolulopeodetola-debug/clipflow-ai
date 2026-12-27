@@ -3,12 +3,18 @@
 import {
   Menu,
   CircleUserRound,
+  Layers,
 } from "lucide-react";
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api/client";
+import {
+  getActiveProfileSlug,
+  PROFILE_CHANGE_EVENT,
+  setActiveProfileSlug,
+} from "@/lib/profile-store";
 
 import {
   Sheet,
@@ -28,6 +34,43 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [activeSlug, setActiveSlug] = useState<string>(() => getActiveProfileSlug());
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    const sync = (event: Event) => {
+      const nextSlug =
+        event instanceof CustomEvent && typeof event.detail === "string"
+          ? event.detail
+          : getActiveProfileSlug();
+      setActiveSlug(nextSlug);
+      void queryClient.invalidateQueries();
+    };
+    window.addEventListener(PROFILE_CHANGE_EVENT, sync);
+    return () => window.removeEventListener(PROFILE_CHANGE_EVENT, sync);
+  }, [queryClient]);
+
+  const profilesQuery = useQuery({
+    queryKey: ["profiles"],
+    queryFn: ({ signal }) =>
+      apiRequest<{
+        profiles: {
+          id: string;
+          name: string;
+          slug: string;
+          category: string;
+          niche: string;
+          status: string;
+          stats: { connected_accounts_count: number; destinations_count: number };
+        }[];
+      }>("/profiles", { signal }),
+    refetchInterval: 60000,
+    retry: false,
+  });
+
+  const activeProfile =
+    profilesQuery.data?.profiles.find((p) => p.slug === activeSlug) ??
+    profilesQuery.data?.profiles[0];
 
   useEffect(() => {
     let nextUpdate = 0;
@@ -111,9 +154,29 @@ export function AppShell({
               <Menu className="h-5 w-5" />
             </button>
 
-            <span className="text-sm text-zinc-400">
-              Default Workspace
-            </span>
+            <div className="flex items-center gap-2">
+              <Layers className="h-4 w-4 text-indigo-400" />
+              <select
+                aria-label="Active content profile"
+                value={activeProfile?.slug ?? activeSlug}
+                onChange={(e) => setActiveProfileSlug(e.target.value)}
+                className="max-w-[240px] rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-sm text-zinc-100 outline-none focus:border-indigo-500"
+              >
+                {(profilesQuery.data?.profiles ?? [
+                  { slug: "default", name: "Default Workspace", category: "Workspace", stats: { connected_accounts_count: 0, destinations_count: 0 } },
+                ]).map((p) => (
+                  <option key={p.slug} value={p.slug}>
+                    {p.name} · {p.category} ({p.stats.connected_accounts_count}/{p.stats.destinations_count} acct)
+                  </option>
+                ))}
+              </select>
+              <Link
+                href="/profiles"
+                className="hidden rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-indigo-300 hover:bg-zinc-900 md:inline-block"
+              >
+                Manage profiles
+              </Link>
+            </div>
           </div>
 
           <div className="flex items-center gap-4">

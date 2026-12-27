@@ -21,13 +21,15 @@ from app.services.autopilot_hold_service import apply_clip_hold, AutopilotHoldEr
 from app.services.autopilot_readiness_service import evaluate_database_readiness
 from app.services.clip_library_service import clip_query
 from app.services.content_rights_verification_service import verify_content_rights
+from app.services.profile_context import resolve_active_workspace
 from app.services.video_service import DEFAULT_WORKSPACE_SLUG, get_default_workspace
 
 router = APIRouter(prefix="/api/v1/operator", tags=["Operator"])
 
 
 def owner(db):
-    return db.scalar(select(Workspace.id).where(Workspace.slug == DEFAULT_WORKSPACE_SLUG))
+    ws = resolve_active_workspace(db, create_default=False)
+    return ws.id if ws is not None else None
 
 
 def active_policy(db, workspace):

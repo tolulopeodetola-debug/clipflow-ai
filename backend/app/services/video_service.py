@@ -11,6 +11,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.session import SessionLocal
 from app.models import Workspace, Video
+from app.services.profile_context import (
+    DEFAULT_PROFILE_NAME,
+    DEFAULT_PROFILE_SLUG,
+    active_workspace_filter_id,
+    resolve_active_workspace,
+)
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -23,27 +29,12 @@ ALLOWED_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
 
 MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024
 
-DEFAULT_WORKSPACE_NAME = "Default Workspace"
-DEFAULT_WORKSPACE_SLUG = "default"
+DEFAULT_WORKSPACE_NAME = DEFAULT_PROFILE_NAME
+DEFAULT_WORKSPACE_SLUG = DEFAULT_PROFILE_SLUG
 
 
 def get_default_workspace(db) -> Workspace:
-    workspace = db.scalar(
-        select(Workspace).where(
-            Workspace.slug == DEFAULT_WORKSPACE_SLUG
-        )
-    )
-
-    if workspace is None:
-        workspace = Workspace(
-            name=DEFAULT_WORKSPACE_NAME,
-            slug=DEFAULT_WORKSPACE_SLUG,
-        )
-
-        db.add(workspace)
-        db.flush()
-
-    return workspace
+    return resolve_active_workspace(db, create_default=True)
 
 
 def serialize_video(video: Video) -> dict:
@@ -173,13 +164,20 @@ async def save_video(file: UploadFile):
         await file.close()
 
 
-def list_videos() -> list[dict]:
+def list_videos(db=None) -> list[dict]:
+    from contextlib import nullcontext
 
     try:
-        with SessionLocal() as db:
+        ctx = nullcontext(db) if db is not None else SessionLocal()
+        with ctx as session:
 
-            videos = db.scalars(
-                select(Video).order_by(
+            stmt = select(Video)
+            ws_id = active_workspace_filter_id(session)
+            if ws_id is not None:
+                stmt = stmt.where(Video.workspace_id == ws_id)
+
+            videos = session.scalars(
+                stmt.order_by(
                     Video.created_at.desc(),
                     Video.id.desc(),
                 )

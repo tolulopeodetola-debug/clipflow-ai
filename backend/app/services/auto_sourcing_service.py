@@ -195,6 +195,50 @@ def extract_registered_seeds(db, workspace: str) -> list[dict]:
         if yt_id and yt_id not in bucket["sample_youtube_ids"] and len(bucket["sample_youtube_ids"]) < 3:
             bucket["sample_youtube_ids"].append(yt_id)
 
+    # Also merge profile-configured seed channels, creators, and keywords so brand profiles
+    # can auto-source even before manual links are pasted.
+    from app.models import ContentProfile
+
+    profile = db.get(ContentProfile, workspace)
+    if profile is not None:
+        profile_niche = (profile.niche or "").strip() or None
+        for ch in list(profile.seed_channels_json or []):
+            clean = str(ch or "").strip()
+            if not clean:
+                continue
+            key = clean.lower()
+            if key not in by_key:
+                by_key[key] = {
+                    "creator": clean,
+                    "channel_id": clean if CHANNEL_RE.fullmatch(clean) else None,
+                    "niche": profile_niche,
+                    "sample_youtube_ids": [],
+                    "source_count": 0,
+                }
+        for cr in list(profile.seed_creators_json or []):
+            clean = str(cr or "").strip()
+            if not clean:
+                continue
+            key = clean.lower()
+            if key not in by_key:
+                by_key[key] = {
+                    "creator": clean,
+                    "channel_id": clean if CHANNEL_RE.fullmatch(clean) else None,
+                    "niche": profile_niche,
+                    "sample_youtube_ids": [],
+                    "source_count": 0,
+                }
+        if not by_key and profile.keywords_json:
+            kw_query = " ".join(str(k).strip() for k in profile.keywords_json[:3] if str(k).strip())
+            if kw_query:
+                by_key[f"kw:{kw_query.lower()}"] = {
+                    "creator": kw_query,
+                    "channel_id": None,
+                    "niche": profile_niche,
+                    "sample_youtube_ids": [],
+                    "source_count": 0,
+                }
+
     return list(by_key.values())
 
 

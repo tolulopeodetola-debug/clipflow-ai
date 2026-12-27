@@ -35,21 +35,28 @@ def main():
     )
     args = parser.parse_args()
     init_db()
-    with SessionLocal.begin() as db:
-        workspace = owner(db)
-        if not workspace:
-            print(json.dumps({"status": "no_workspace"}))
-            return
-        refill_result = run_replenishment(db, workspace, dry_run=not args.execute_refill)
-        cleanup_result = execute_cleanup(db, workspace, dry_run=not args.execute_cleanup)
-        quarantine_result = execute_quarantine_purge(db, workspace, dry_run=not args.execute_cleanup)
-    auto_sourcing_result = run_auto_sourcing(SessionLocal, workspace, dry_run=not args.execute_refill)
-    print(json.dumps({
-        "refill": refill_result,
-        "auto_sourcing": auto_sourcing_result,
-        "cleanup": cleanup_result,
-        "quarantine_purge": quarantine_result,
-    }, default=str))
+    from app.services.profiles_service import list_active_workspace_ids
+
+    with SessionLocal() as db:
+        workspaces = list_active_workspace_ids(db)
+    if not workspaces:
+        print(json.dumps({"status": "no_workspace"}))
+        return
+    per_profile = {}
+    for workspace in workspaces:
+        with SessionLocal.begin() as db:
+            refill_result = run_replenishment(db, workspace, dry_run=not args.execute_refill)
+            cleanup_result = execute_cleanup(db, workspace, dry_run=not args.execute_cleanup)
+            quarantine_result = execute_quarantine_purge(db, workspace, dry_run=not args.execute_cleanup)
+        auto_sourcing_result = run_auto_sourcing(SessionLocal, workspace, dry_run=not args.execute_refill)
+        per_profile[workspace] = {
+            "refill": refill_result,
+            "auto_sourcing": auto_sourcing_result,
+            "cleanup": cleanup_result,
+            "quarantine_purge": quarantine_result,
+        }
+    output = per_profile[workspaces[0]] if len(workspaces) == 1 else {"profiles": per_profile}
+    print(json.dumps(output, default=str))
 
 
 if __name__ == "__main__":

@@ -156,23 +156,28 @@ def main():
     parser.add_argument("--execute-cleanup", action="store_true")
     args = parser.parse_args()
     init_db()
+    from app.services.profiles_service import list_active_workspace_ids
+
     while True:
         with SessionLocal() as db:
-            workspace = owner(db)
-        if not workspace:
+            workspaces = list_active_workspace_ids(db)
+        if not workspaces:
             print(json.dumps({"status": "no_workspace"}))
             if args.once:
                 return
         else:
-            result = run_supervised_pass(
-                SessionLocal,
-                workspace,
-                execute_autopilot=args.execute_autopilot,
-                execute_delivery=args.execute_delivery,
-                execute_refill=args.execute_refill,
-                execute_cleanup_flag=args.execute_cleanup,
-            )
-            print(json.dumps(result, default=str), flush=True)
+            results = {}
+            for workspace in workspaces:
+                results[workspace] = run_supervised_pass(
+                    SessionLocal,
+                    workspace,
+                    execute_autopilot=args.execute_autopilot,
+                    execute_delivery=args.execute_delivery,
+                    execute_refill=args.execute_refill,
+                    execute_cleanup_flag=args.execute_cleanup,
+                )
+            output = results[workspaces[0]] if len(workspaces) == 1 else {"profiles": results}
+            print(json.dumps(output, default=str), flush=True)
             if args.once:
                 return
         sleep(max(5, args.interval))

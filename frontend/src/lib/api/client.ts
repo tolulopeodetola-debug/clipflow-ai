@@ -1,4 +1,5 @@
 import { appConfig } from "@/config/app";
+import { getActiveProfileSlug } from "@/lib/profile-store";
 
 export class ApiError extends Error {
   constructor(
@@ -30,6 +31,9 @@ export async function apiRequest<T>(
   }
 
   headers.set("Accept", "application/json");
+  if (!headers.has("X-ClipFlow-Profile")) {
+    headers.set("X-ClipFlow-Profile", getActiveProfileSlug());
+  }
 
   let response: Response;
 

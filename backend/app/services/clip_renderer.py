@@ -71,8 +71,39 @@ def escape_ass_filter_path(path: Path) -> str:
     return value
 
 
-def workspace_watermark(video_id):
+def workspace_profile_settings(video_id, *, db=None) -> dict:
+    """Load per-profile branding/render rules for the video's owning workspace (if present)."""
+    try:
+        from contextlib import nullcontext
+        from sqlalchemy import select
+        from app.db.session import SessionLocal
+        from app.models import ContentProfile, Video
+
+        ctx = nullcontext(db) if db is not None else SessionLocal()
+        with ctx as session:
+            profile = session.scalar(
+                select(ContentProfile)
+                .join(Video, Video.workspace_id == ContentProfile.workspace_id)
+                .where(Video.id == video_id)
+            )
+            if profile is None:
+                return {}
+            return {
+                "watermark_handle": profile.watermark_handle,
+                "framing_mode": profile.framing_mode,
+                "caption_style": profile.caption_style,
+                "audio_loudnorm": bool(profile.audio_loudnorm),
+            }
+    except Exception:
+        return {}
+
+
+def workspace_watermark(video_id, *, db=None):
     """Look up a brand only for the workspace owning the source video."""
+    profile_cfg = workspace_profile_settings(video_id, db=db)
+    if profile_cfg.get("watermark_handle"):
+        return profile_cfg["watermark_handle"]
+
     raw = os.getenv("CLIPFLOW_WATERMARKS", "").strip()
     if not raw:
         return None
@@ -322,12 +353,24 @@ def render_clip(
 
     temporary_output_path.unlink(missing_ok=True)
 
+    profile_cfg = workspace_profile_settings(video_id)
     watermark = workspace_watermark(video_id)
-    effective_framing = (framing_mode or os.getenv("CLIPFLOW_FRAMING_MODE", "pad")).strip().lower()
+    env_framing = os.getenv("CLIPFLOW_FRAMING_MODE", "").strip().lower()
+    effective_framing = (
+        framing_mode
+        or env_framing
+        or profile_cfg.get("framing_mode")
+        or "pad"
+    ).strip().lower()
+    env_loudnorm = os.getenv("CLIPFLOW_AUDIO_LOUDNORM")
     effective_loudnorm = (
         normalize_audio
         if normalize_audio is not None
-        else os.getenv("CLIPFLOW_AUDIO_LOUDNORM", "0").strip() == "1"
+        else (
+            env_loudnorm.strip() == "1"
+            if env_loudnorm is not None
+            else bool(profile_cfg.get("audio_loudnorm", False))
+        )
     )
     filter_args = build_render_filter_args(
         source_path=source_path,

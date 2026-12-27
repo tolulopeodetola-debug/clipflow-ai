@@ -6,9 +6,9 @@
 
 [Current local panel architecture, delivery requirements and quarantine lifecycle](Panel-audit.md)
 
-> **Version:** V1.1 local verification build (Schema Revision `0019`, 100 OpenAPI paths, 32 application tables, 12 Next.js routes)
-> **Updated:** 24 December 2026
-> **Scope:** Single-owner autonomous short-form video production and distribution workspace (`R01–R13`, `B00–B12`, Test Crowd, 30-Day Quarantine, Comma/Excel YouTube Import, and 3-Day Inactivity YouTube Auto-Sourcing).
+> **Version:** V2.0 Multi-Profile Platform (Schema Revision `0020`, 103 OpenAPI paths, 33 application tables, 13 Next.js routes)
+> **Updated:** 27 December 2026
+> **Scope:** Centralized autonomous multi-profile, multi-niche, multi-account content clipping & social media publishing platform (`R01–R13`, `B00–B12`, Test Crowd, 30-Day Quarantine, Comma/Excel YouTube Import, 3-Day Inactivity Auto-Sourcing, Hybrid Owner Direct-Publish, and Multi-Profile Brand OS).
 
 ---
 
@@ -111,6 +111,7 @@ All workers default to safe dry-run / non-destructive operation unless explicit 
 | `0017` | `panel_sessions`, `panel_votes`, `quarantined_clips` | Platform-specific 5-judge test crowd sessions, individual votes/human overrides, and 30-day Quarantine Bin tracking (`storage/quarantine/`) |
 | `0018` | `panel_sessions` adds `vision_model` and `media_sha256` | Local vision review provenance and delivery checks |
 | `0019` | `auto_sourcing_configs`, `auto_sourcing_runs` | Inactivity-triggered YouTube creator auto-sourcing (default 3 days / 1–30 days configurable), zero-API-key RSS/yt-dlp discovery, deduplication, and audit history |
+| `0020` | `content_profiles` | Multi-profile, multi-niche, multi-account brand OS (8 niche presets, isolated workspaces via `X-ClipFlow-Profile`, per-profile seed creators/channels/keywords, clipping rules, watermarks/framing/captions, daily targets, review mode, and multi-profile worker orchestration) |
 
 Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `docs/orm.sql`.
 

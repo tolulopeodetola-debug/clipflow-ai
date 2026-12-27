@@ -1,0 +1,245 @@
+"""Comprehensive tests for Multi-Profile, Multi-Niche, Multi-Account management (0020).
+
+Verifies:
+1. All 8 niche presets and custom profile creation/editing/archiving.
+2. Strict zero-mixing isolation across sources, videos, jobs, clips, social accounts,
+   watermarks, framing, and auto-sourcing seeds via X-ClipFlow-Profile.
+3. 20-profile / 100-account scale drill + active worker profile filtering.
+"""
+import unittest
+
+import test_operator
+from app.models import Video
+from app.services import auto_sourcing_service, clip_renderer, profiles_service
+
+API = "http://testserver/api/v1"
+
+
+class MultiProfileSystemTests(unittest.TestCase):
+    setUp = test_operator.OperatorTests.setUp
+
+    def test_1_presets_create_edit_pause_and_archive_safety(self):
+        presets = self.api.get(f"{API}/profiles/presets").json()["presets"]
+        categories = {p["category"] for p in presets}
+        for expected in (
+            "Influencer Clipping",
+            "Entertainment",
+            "Sports",
+            "Gaming",
+            "Movies & TV",
+            "Podcasts",
+            "Motivation",
+            "Custom Niche",
+        ):
+            self.assertIn(expected, categories)
+
+        # Create Sports profile from preset
+        created = self.api.post(
+            f"{API}/profiles",
+            json={
+                "name": "Premier League Clips",
+                "slug": "pl-clips",
+                "category": "Sports",
+                "seed_creators": ["Fabrizio Romano"],
+                "seed_channels": ["UCr1RN0y4wq2UlujgYvvH4Fw"],
+                "watermark_handle": "@PLClipsHQ",
+                "auto_sourcing_enabled": True,
+                "auto_sourcing_inactivity_days": 3,
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        body = created.json()
+        self.assertEqual(body["slug"], "pl-clips")
+        self.assertEqual(body["branding"]["watermark_handle"], "@PLClipsHQ")
+        self.assertEqual(body["branding"]["framing_mode"], "smart_crop")
+        self.assertEqual(body["clipping_rules"]["min_clip_seconds"], 15)
+        self.assertEqual(body["publishing"]["daily_post_target"], 6)
+        self.assertTrue(body["stats"]["auto_sourcing_enabled"])
+
+        # Duplicate slug rejected
+        dup = self.api.post(f"{API}/profiles", json={"name": "Other", "slug": "pl-clips"})
+        self.assertEqual(dup.status_code, 409)
+
+        # Edit profile
+        upd = self.api.put(
+            f"{API}/profiles/pl-clips",
+            json={
+                "daily_post_target": 10,
+                "review_mode": "full_autopilot",
+                "status": "paused",
+            },
+        )
+        self.assertEqual(upd.status_code, 200, upd.text)
+        self.assertEqual(upd.json()["publishing"]["daily_post_target"], 10)
+        self.assertEqual(upd.json()["status"], "paused")
+
+        # Paused profile excluded from active worker loop
+        active_ids = profiles_service.list_active_workspace_ids(self.db)
+        self.assertNotIn(body["id"], active_ids)
+
+        # Default workspace cannot be archived; custom profile can be archived cleanly
+        self.assertEqual(self.api.delete(f"{API}/profiles/default").status_code, 409)
+        arch = self.api.delete(f"{API}/profiles/pl-clips")
+        self.assertEqual(arch.status_code, 200)
+        self.assertEqual(arch.json()["status"], "archived")
+
+        # Unknown profile fails closed with 404
+        unknown = self.api.get(
+            f"{API}/sources", headers={"X-ClipFlow-Profile": "does-not-exist"}
+        )
+        self.assertEqual(unknown.status_code, 404)
+
+    def test_2_strict_zero_mixing_isolation_across_profiles(self):
+        sports = self.api.post(
+            f"{API}/profiles",
+            json={
+                "name": "Sports Hub",
+                "slug": "sports-hub",
+                "category": "Sports",
+                "seed_creators": ["SkySports"],
+                "watermark_handle": "@SportsHub",
+            },
+        ).json()
+        gaming = self.api.post(
+            f"{API}/profiles",
+            json={
+                "name": "Gaming Hub",
+                "slug": "gaming-hub",
+                "category": "Gaming",
+                "seed_creators": ["Brookss"],
+                "watermark_handle": "@GamingHub",
+            },
+        ).json()
+
+        # Register distinct YouTube links in each profile
+        r_s = self.api.post(
+            f"{API}/sources/links",
+            headers={"X-ClipFlow-Profile": "sports-hub"},
+            json={"links": ["https://www.youtube.com/watch?v=aaaaaaaaaaa"], "niche": "Football"},
+        )
+        self.assertEqual(r_s.status_code, 200)
+        r_g = self.api.post(
+            f"{API}/sources/links",
+            headers={"X-ClipFlow-Profile": "gaming-hub"},
+            json={"links": ["https://www.youtube.com/watch?v=bbbbbbbbbbb"], "niche": "FPS"},
+        )
+        self.assertEqual(r_g.status_code, 200)
+
+        # Add distinct social accounts to each profile
+        self.assertEqual(
+            self.api.post(
+                f"{API}/distribution/destinations",
+                headers={"X-ClipFlow-Profile": "sports-hub"},
+                json={
+                    "platform": "YouTube Shorts",
+                    "handle": "sportshub_yt",
+                    "timezone_name": "America/New_York",
+                    "daily_limit": 5,
+                    "spacing_minutes": 120,
+                },
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.api.post(
+                f"{API}/distribution/destinations",
+                headers={"X-ClipFlow-Profile": "gaming-hub"},
+                json={
+                    "platform": "TikTok",
+                    "handle": "gaminghub_tt",
+                    "timezone_name": "America/Los_Angeles",
+                    "daily_limit": 4,
+                    "spacing_minutes": 180,
+                },
+            ).status_code,
+            200,
+        )
+
+        # Verify STRICT source & account & clip isolation (zero cross-profile leakage!)
+        sports_sources = self.api.get(
+            f"{API}/sources", headers={"X-ClipFlow-Profile": "sports-hub"}
+        ).json()
+        gaming_sources = self.api.get(
+            f"{API}/sources", headers={"X-ClipFlow-Profile": "gaming-hub"}
+        ).json()
+        self.assertEqual([r["identity"] for r in sports_sources["rows"]], ["youtube:aaaaaaaaaaa"])
+        self.assertEqual([r["identity"] for r in gaming_sources["rows"]], ["youtube:bbbbbbbbbbb"])
+
+        sports_dests = self.api.get(
+            f"{API}/distribution", headers={"X-ClipFlow-Profile": "sports-hub"}
+        ).json()["destinations"]
+        gaming_dests = self.api.get(
+            f"{API}/distribution", headers={"X-ClipFlow-Profile": "gaming-hub"}
+        ).json()["destinations"]
+        self.assertEqual([d["handle"] for d in sports_dests], ["sportshub_yt"])
+        self.assertEqual([d["handle"] for d in gaming_dests], ["gaminghub_tt"])
+
+        # Clips & videos from default workspace MUST NOT leak into sports-hub or gaming-hub!
+        default_clips = self.api.get(f"{API}/clips").json()["total"]
+        sports_clips = self.api.get(
+            f"{API}/clips", headers={"X-ClipFlow-Profile": "sports-hub"}
+        ).json()["total"]
+        self.assertGreater(default_clips, 0)
+        self.assertEqual(sports_clips, 0)
+
+        # Per-profile branding isolation: watermark & framing resolved strictly per video's workspace
+        v_s = Video(
+            workspace_id=sports["id"],
+            original_filename="goal.mp4",
+            stored_filename="goal.mp4",
+            file_size_bytes=100,
+        )
+        v_g = Video(
+            workspace_id=gaming["id"],
+            original_filename="clutch.mp4",
+            stored_filename="clutch.mp4",
+            file_size_bytes=100,
+        )
+        self.db.add_all([v_s, v_g])
+        self.db.commit()
+
+        self.assertEqual(clip_renderer.workspace_watermark(v_s.id, db=self.db), "@SportsHub")
+        self.assertEqual(clip_renderer.workspace_watermark(v_g.id, db=self.db), "@GamingHub")
+        self.assertEqual(clip_renderer.workspace_profile_settings(v_s.id, db=self.db)["framing_mode"], "smart_crop")
+        self.assertEqual(clip_renderer.workspace_profile_settings(v_g.id, db=self.db)["framing_mode"], "blur_fill")
+
+        # Auto-sourcing extracts profile-configured seed creators automatically
+        sports_seeds = auto_sourcing_service.extract_registered_seeds(self.db, sports["id"])
+        self.assertTrue(any(s["creator"] == "SkySports" for s in sports_seeds))
+        self.assertFalse(any(s["creator"] == "Brookss" for s in sports_seeds))
+
+    def test_3_scale_20_profiles_and_100_social_accounts(self):
+        platforms = ["TikTok", "Instagram Reels", "Facebook Reels", "YouTube Shorts", "X"]
+        for i in range(1, 21):
+            slug = f"brand-{i:02d}"
+            res = self.api.post(
+                f"{API}/profiles",
+                json={
+                    "name": f"Brand {i:02d}",
+                    "slug": slug,
+                    "category": "Custom Niche",
+                    "watermark_handle": f"@Brand{i:02d}",
+                },
+            )
+            self.assertEqual(res.status_code, 201, res.text)
+            for idx, platform in enumerate(platforms, 1):
+                acc = self.api.post(
+                    f"{API}/distribution/destinations",
+                    headers={"X-ClipFlow-Profile": slug},
+                    json={
+                        "platform": platform,
+                        "handle": f"brand{i:02d}_acct{idx}",
+                        "timezone_name": "America/Detroit",
+                        "daily_limit": 3,
+                        "spacing_minutes": 180,
+                    },
+                )
+                self.assertEqual(acc.status_code, 200, acc.text)
+
+        summary = self.api.get(f"{API}/profiles").json()
+        self.assertGreaterEqual(summary["totals"]["total_profiles"], 21)  # default + 20 brands
+        self.assertEqual(summary["totals"]["total_accounts"], 100)
+        # Spot-check brand-17 has strictly its own 5 accounts
+        b17 = next(p for p in summary["profiles"] if p["slug"] == "brand-17")
+        self.assertEqual(len(b17["stats"]["accounts"]), 5)
+        self.assertTrue(all(a["handle"].startswith("brand17_") for a in b17["stats"]["accounts"]))

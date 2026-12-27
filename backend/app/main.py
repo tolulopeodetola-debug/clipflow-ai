@@ -9,6 +9,11 @@ from fastapi.responses import JSONResponse
 
 from app.db.init_db import init_db
 from app.db.session import engine
+from app.services.profile_context import (
+    DEFAULT_PROFILE_SLUG,
+    normalize_slug,
+    use_profile,
+)
 
 from app.api.videos import router as videos_router
 from app.api.processing import router as processing_router
@@ -72,6 +77,26 @@ async def protect_processing_pipeline(
         )
 
     return await call_next(request)
+
+
+@app.middleware("http")
+async def bind_active_profile(
+    request: Request,
+    call_next,
+):
+    raw_header = request.headers.get("X-ClipFlow-Profile")
+    raw_query = request.query_params.get("profile")
+    raw = raw_header if raw_header is not None and raw_header.strip() else raw_query
+    if raw is not None and raw.strip():
+        try:
+            slug = normalize_slug(raw)
+        except Exception as exc:
+            detail = getattr(exc, "detail", "Invalid profile slug.")
+            return JSONResponse(status_code=422, content={"detail": detail})
+        with use_profile(slug, explicit=True):
+            return await call_next(request)
+    with use_profile(DEFAULT_PROFILE_SLUG, explicit=False):
+        return await call_next(request)
 
 
 _default_origins = ["http://localhost:3000", "http://127.0.0.1:3000"]
@@ -142,3 +167,6 @@ app.include_router(lifecycle_router)
 
 from app.api.test_crowd import router as test_crowd_router
 app.include_router(test_crowd_router)
+
+from app.api.profiles import router as profiles_router
+app.include_router(profiles_router)

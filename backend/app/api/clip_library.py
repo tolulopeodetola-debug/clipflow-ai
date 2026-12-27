@@ -100,6 +100,7 @@ def get_clips(
         ge=1,
         le=100,
     ),
+    db: Session = Depends(get_db),
 ):
 
     return list_clips(
@@ -114,6 +115,7 @@ def get_clips(
         sort_by=sort_by,
         page=page,
         page_size=page_size,
+        db=db,
     )
 
 
@@ -134,12 +136,9 @@ logger = logging.getLogger(__name__)
 
 
 def resolve_scoring_workspace(db: Session) -> str:
+    from app.services.profile_context import resolve_active_workspace
 
-    workspace = db.scalars(
-        select(Workspace).where(
-            Workspace.slug == DEFAULT_WORKSPACE_SLUG
-        )
-    ).one_or_none()
+    workspace = resolve_active_workspace(db, create_default=False)
 
     if workspace is None:
 

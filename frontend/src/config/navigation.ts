@@ -1,5 +1,6 @@
 import {
   LayoutDashboard,
+  Layers,
   FolderOpen,
   ListVideo,
   Clapperboard,
@@ -17,6 +18,12 @@ export const navigation = [
   {
     label: "Workspace",
     items: [
+      {
+        title: "Profiles",
+        href: "/profiles",
+        icon: Layers,
+        available: true,
+      },
       {
         title: "Overview",
         href: "/",

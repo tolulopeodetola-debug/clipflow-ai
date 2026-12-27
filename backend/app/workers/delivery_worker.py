@@ -119,13 +119,19 @@ def main():
     parser.add_argument("--limit", type=int, default=10, help="Maximum items per pass")
     args = parser.parse_args()
     init_db()
+    from app.services.profiles_service import list_active_workspace_ids
+
     with SessionLocal() as db:
-        workspace = owner(db)
-    if not workspace:
+        workspaces = list_active_workspace_ids(db)
+    if not workspaces:
         print(json.dumps({"status": "no_workspace"}))
         return
-    result = run_delivery_cycle(SessionLocal, workspace, execute=args.execute, limit=args.limit)
-    print(json.dumps(result, default=str))
+    per_profile = {
+        ws: run_delivery_cycle(SessionLocal, ws, execute=args.execute, limit=args.limit)
+        for ws in workspaces
+    }
+    output = per_profile[workspaces[0]] if len(workspaces) == 1 else {"profiles": per_profile}
+    print(json.dumps(output, default=str))
 
 
 if __name__ == "__main__":

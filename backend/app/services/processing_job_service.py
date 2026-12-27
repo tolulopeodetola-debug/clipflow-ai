@@ -145,11 +145,18 @@ def get_job(job_id: str) -> dict:
         return serialize_job(job)
 
 
-def list_jobs(video_id: str | None = None) -> list[dict]:
+def list_jobs(video_id: str | None = None, db=None) -> list[dict]:
+    from contextlib import nullcontext
+    from app.services.profile_context import active_workspace_filter_id
 
-    with SessionLocal() as db:
+    ctx = nullcontext(db) if db is not None else SessionLocal()
+    with ctx as session:
 
-        statement = select(ProcessingJob)
+        statement = select(ProcessingJob).join(Video, ProcessingJob.video_id == Video.id)
+
+        ws_id = active_workspace_filter_id(session)
+        if ws_id is not None:
+            statement = statement.where(Video.workspace_id == ws_id)
 
         if video_id is not None:
             video_id = normalize_id(video_id)
@@ -163,7 +170,7 @@ def list_jobs(video_id: str | None = None) -> list[dict]:
             ProcessingJob.id.desc(),
         )
 
-        jobs = db.scalars(statement).all()
+        jobs = session.scalars(statement).all()
 
         return [serialize_job(job) for job in jobs]
 

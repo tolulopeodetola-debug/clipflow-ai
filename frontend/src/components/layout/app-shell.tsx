@@ -141,9 +141,9 @@ export function AppShell({
 
       <div className="lg:pl-64">
 
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-zinc-800 bg-[#101014]/95 px-5 backdrop-blur">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-zinc-800 bg-[#101014]/95 px-3 backdrop-blur sm:px-5">
 
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               aria-label="Open navigation"
@@ -153,13 +153,14 @@ export function AppShell({
               <Menu className="h-5 w-5" />
             </button>
 
-            <div className="flex items-center gap-2">
-              <Layers className="h-4 w-4 text-indigo-400" />
+            <div className="flex min-w-0 items-center gap-2">
+              <Layers className="hidden h-4 w-4 shrink-0 text-indigo-400 sm:block" />
               <select
                 aria-label="Active content profile"
+                title={activeProfile && `${activeProfile.name} · ${activeProfile.category} (${activeProfile.stats.connected_accounts_count}/${activeProfile.stats.destinations_count} accounts)`}
                 value={activeProfile?.slug ?? activeSlug}
                 onChange={(e) => setActiveProfileSlug(e.target.value)}
-                className="max-w-[240px] rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-sm text-zinc-100 outline-none focus:border-indigo-500"
+                className="min-w-0 max-w-[240px] truncate rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-sm text-zinc-100 outline-none focus:border-indigo-500"
               >
                 {!activeProfile && activeSlug !== "default" && (
                   <option value={activeSlug} disabled>{activeSlug} · {profilesQuery.isPending ? "Loading" : "Unavailable"}</option>
@@ -168,20 +169,20 @@ export function AppShell({
                   { slug: "default", name: "Default Workspace", category: "Workspace", stats: { connected_accounts_count: 0, destinations_count: 0 } },
                 ]).map((p) => (
                   <option key={p.slug} value={p.slug}>
-                    {p.name} · {p.category} ({p.stats.connected_accounts_count}/{p.stats.destinations_count} acct)
+                    {p.name}{profilesQuery.data?.profiles.some(other => other.name === p.name && other.slug !== p.slug) ? ` (${p.slug})` : ""}
                   </option>
                 ))}
               </select>
               <Link
                 href="/profiles"
-                className="hidden rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-indigo-300 hover:bg-zinc-900 md:inline-block"
+                className="hidden shrink-0 rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-indigo-300 hover:bg-zinc-900 md:inline-block"
               >
                 Manage profiles
               </Link>
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex shrink-0 items-center gap-4">
 
             {opsHealth.data && (
               <Link
@@ -197,7 +198,7 @@ export function AppShell({
                   {opsHealth.data.autopilot_enabled ? "Autopilot active" : "Autopilot paused"}
                 </span>
                 {opsHealth.data.schema_revision && (
-                  <span className="text-zinc-500">· db {opsHealth.data.schema_revision}</span>
+                  <span className="hidden text-zinc-500 xl:inline">· db {opsHealth.data.schema_revision}</span>
                 )}
                 {(opsHealth.data.active_alert_count ?? 0) > 0 && (
                   <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
@@ -218,12 +219,12 @@ export function AppShell({
                 }`}
               />
 
-              <span className="text-zinc-400">
+              <span className="sr-only sm:not-sr-only sm:text-zinc-400">
                 {status}
               </span>
             </div>
 
-            <CircleUserRound className="h-6 w-6 text-zinc-500" />
+            <CircleUserRound className="hidden h-6 w-6 text-zinc-500 xl:block" />
 
           </div>
         </header>

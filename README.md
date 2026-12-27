@@ -53,7 +53,7 @@ Export `CLIPFLOW_WATERMARKS='{"default":"@YourHandle"}'` in the processing worke
 
 In a disposable backend copy with external credentials unset run `.venv/bin/python -m unittest discover -s tests -q`. Tests build local Alembic databases and synthetic assets. No private database, model download or existing storage is required. Expected failure-injection traces can appear in a passing run. Check the process exit code and final summary.
 
-In frontend/ use Node 26 as recorded in docs/runtime-versions.txt. Run `npm test`, `npm run lint`, `node_modules/.bin/tsc --noEmit --incremental false` and `npm run build`. The default production build uses Webpack. `npm run build:turbo` retains the Turbopack path for hosts that permit worker port binding. Node tests cover download policy, display helpers, per-tab selection and profile-specific media URLs. Browser workflows still need validation.
+In frontend/ use Node 26 as recorded in docs/runtime-versions.txt. Run `npm test`, `npm run lint`, `node_modules/.bin/tsc --noEmit --incremental false` and `npm run build`. Webpack and Turbopack use the same Tailwind PostCSS plugin. Both production builds check for compiled layout and navigation rules. The default production build uses Webpack. `npm run build:turbo` retains the Turbopack path for hosts that permit worker port binding. Node tests cover download policy, display helpers, per-tab selection and profile-specific media URLs. Browser workflows still need validation.
 
 ## Internal handoff
 

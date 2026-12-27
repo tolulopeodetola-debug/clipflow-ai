@@ -183,7 +183,7 @@ export default function ProfilesPage() {
             Content Profiles
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Operate multiple independent automated content brands across niches and social accounts from one command center. Every profile isolates its sources, clipping rules, branding, schedule, analytics, and connected social accounts.
+            Manage sources, branding, schedules and accounts for each profile.
           </p>
         </div>
         <button
@@ -200,7 +200,7 @@ export default function ProfilesPage() {
       </div>
 
       {data && (
-        <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+        <section className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
           {[
             { label: "Total profiles", value: data.totals.total_profiles },
             { label: "Active brands", value: data.totals.active_profiles },

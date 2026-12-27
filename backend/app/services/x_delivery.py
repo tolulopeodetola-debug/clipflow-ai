@@ -10,14 +10,17 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import time
 from urllib.parse import urlsplit
 
 import httpx
 
 from app.services.delivery_adapter import Receipt
 from app.services.delivery_journal import DeliveryBlocked
+from app.services.provider_errors import classify_provider_error
 
 X_API = "https://api.x.com/2/"
 X_UPLOAD = "https://upload.x.com/1.1/media/upload.json"
@@ -140,15 +143,13 @@ class XAdapter:
         )
 
     def _map_error(self, response: httpx.Response) -> Receipt:
-        if response.status_code == 401:
-            return self._receipt("expired")
-        if response.status_code == 403:
-            return self._receipt("denied")
-        if response.status_code == 429:
-            raw = response.headers.get("retry-after", "60")
-            delay = int(raw) if raw.isdecimal() and int(raw) <= 86400 else 60
-            return self._receipt("throttled", wait_seconds=delay)
-        return self._receipt("unknown")
+        diag = classify_provider_error(
+            "X",
+            response.status_code,
+            response.text,
+            retry_after_header=response.headers.get("retry-after"),
+        )
+        return self._receipt(diag.outcome, wait_seconds=diag.wait_seconds)
 
     def submit(self, request_id: str, destination_id: str, handoff_id: str) -> Receipt:
         self._check(request_id, destination_id)
@@ -208,14 +209,28 @@ class XAdapter:
                 return self._receipt("unknown")
             proc = fin.json().get("processing_info")
             if isinstance(proc, dict) and proc.get("state") in {"pending", "in_progress"}:
-                st = self.account.request(
-                    "GET",
-                    X_UPLOAD,
-                    params={"command": "STATUS", "media_id": media_id},
-                )
-                if st.status_code != 200:
-                    return self._receipt("unknown")
-                state = (st.json().get("processing_info") or {}).get("state")
+                max_polls = 10
+                poll_cap = float(os.getenv("CLIPFLOW_X_POLL_MAX_SECONDS", "5.0"))
+                state = proc.get("state")
+                for _ in range(max_polls):
+                    wait_hint = proc.get("check_after_secs") if isinstance(proc, dict) else 0
+                    if isinstance(wait_hint, (int, float)) and wait_hint > 0 and poll_cap > 0:
+                        time.sleep(min(float(wait_hint), poll_cap))
+                    st = self.account.request(
+                        "GET",
+                        X_UPLOAD,
+                        params={"command": "STATUS", "media_id": media_id},
+                    )
+                    if st.status_code != 200:
+                        return self._map_error(st)
+                    proc = st.json().get("processing_info") or {}
+                    state = proc.get("state")
+                    if state == "succeeded":
+                        break
+                    if state == "failed":
+                        return self._receipt("rejected")
+                    if state not in {"pending", "in_progress"}:
+                        return self._receipt("unknown")
                 if state != "succeeded":
                     return self._receipt("unknown")
 

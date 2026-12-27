@@ -24,6 +24,11 @@ ClipFlow AI turns authorized long-form video sources into platform-ready 9:16 ve
 - **No double posting:** Every remote submission is claimed inside a SQLite `BEGIN IMMEDIATE` transaction before contacting a provider; timeouts or unknown outcomes require read-only `lookup` reconciliation before any retry.
 - **Secrets stay off disk/DB:** OAuth grants and access tokens live in macOS Keychain (`ClipFlow.YouTube.v1`, `ClipFlow.Meta.v1`, `ClipFlow.X.v1`) or server environment variables — never in SQLite, browser variables, logs, or Git.
 
+### Production Resilience Architecture (Inspired by `yt-dlp`, `ClipsAI`, and `Postiz`)
+- **Hardened YouTube Acquisition (`app/services/youtube_import.py`):** Automatic multi-client `yt-dlp` fallback (`default` → `web_safari,web_embedded` → `tv_embedded,web`), H.264/AAC MP4 format sorting (`-S`), structured terminal vs. retryable stderr classification, and persisted YouTube **chapters + Most-Replayed heatmap peaks** (`storage/metadata/<video_id>.json`).
+- **Semantic Clipping & Dynamic 9:16 Reframing (`app/services/text_tiling.py`, `moment_detection.py`, `clip_renderer.py`):** Zero-heavy-ML lexical **TextTiling** topic-boundary detection for cleanly chunking long videos and generating deterministic fallback clips, YouTube chapter/heatmap signal injection into LLM prompts, and OpenCV HSV shot-boundary detection with per-shot face tracking + adjacent-segment merging + dynamic FFmpeg piecewise `crop` expressions in `smart_crop` mode.
+- **Multi-Platform Delivery Hardening (`app/services/provider_errors.py`, `meta_delivery.py`, `x_delivery.py`, `youtube_delivery.py`, `platform_preflight.py`):** Platform-specific error taxonomy (`refresh_token`, `bad_body`, `rate_limited`, `scope_missing`, `disconnect`, `transient`), bounded Meta/Threads container polling (`IN_PROGRESS` → `FINISHED`) and X video transcoding status polling, strict per-platform caption character preflight checks, and canonical clickable `release_url` links in Schedule and delivery event timelines.
+
 ---
 
 ## 2. System Architecture

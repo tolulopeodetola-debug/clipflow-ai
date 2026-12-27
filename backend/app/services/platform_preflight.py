@@ -7,7 +7,11 @@ from app.services.reels_preflight import evaluate as evaluate_reels, inspect as 
 def evaluate_platform(platform: str, media: dict, *, title: str = "", description: str = "") -> dict:
     """Evaluate local ffprobe media and metadata constraints for any V1 platform."""
     if platform in {"Instagram Reels", "Facebook Reels"}:
-        return evaluate_reels(platform, media)
+        result = evaluate_reels(platform, media)
+        caption = (description or title or "").strip()
+        result["checks"]["Caption <= 2200 chars"] = len(caption) <= 2200
+        result["all_passed"] = all(result["checks"].values())
+        return result
 
     vertical = bool(media["square_pixels"] and media["width"] * 16 == media["height"] * 9)
 
@@ -37,12 +41,14 @@ def evaluate_platform(platform: str, media: dict, *, title: str = "", descriptio
             "9:16 vertical frame": vertical,
             "3–600 seconds": 3 <= media["duration"] <= 600,
             "File up to 500 MB": 0 < media["size"] <= 500_000_000,
+            "Caption <= 2200 chars": len((description or title or "").strip()) <= 2200,
         }
         notes = [
             "Manual export only: TikTok Direct Post excludes private single-owner utilities.",
             "Review TikTok Content Sharing Guidelines for promotional branding restrictions.",
         ]
     elif platform == "X":
+        post_text = (description or title or "").strip()
         checks = {
             "H.264 video": media["video"] == "h264",
             "AAC audio": media["audio"] == "aac",
@@ -50,16 +56,19 @@ def evaluate_platform(platform: str, media: dict, *, title: str = "", descriptio
             "Max dimension <= 1920px": max(media["width"], media["height"]) <= 1920,
             "Duration <= 140 seconds": 0 < media["duration"] <= 140,
             "File up to 512 MB": 0 < media["size"] <= 512_000_000,
+            "Post text <= 280 chars": len(post_text) <= 280,
         }
         notes = [
             "X API write and video upload require an approved paid tier and cost ceiling.",
         ]
     elif platform == "Threads":
+        post_text = (description or title or "").strip()
         checks = {
             "H.264 or HEVC": media["video"] in {"h264", "hevc"},
             "AAC audio": media["audio"] == "aac",
             "Duration <= 300 seconds": 0 < media["duration"] <= 300,
             "File up to 1 GB": 0 < media["size"] <= 1_000_000_000,
+            "Post text <= 500 chars": len(post_text) <= 500,
         }
         notes = [
             "Threads video container publishing requires a publicly reachable HTTPS media URL.",

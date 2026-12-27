@@ -22,6 +22,7 @@ from app.services.clip_library_service import clip_query
 from app.services.delivery_journal import latest as latest_delivery
 from app.services.content_rights_verification_service import verify_content_rights
 from app.services.provider_capabilities import list_capabilities
+from app.services.provider_errors import canonical_release_url
 from app.services.video_service import get_default_workspace
 
 router = APIRouter(prefix="/api/v1/distribution", tags=["Manual export planning"])
@@ -207,16 +208,24 @@ def calendar(db: Session = Depends(get_db)):
             "last_error": c.last_error,
         }
 
-    def delivery_payload(plan_id):
-        ev = latest_by_plan.get(plan_id)
+    account_by_id = {a.id: a for a in accounts}
+
+    def delivery_payload(plan):
+        ev = latest_by_plan.get(plan.id)
         if not ev:
             return None
+        dest = account_by_id.get(plan.destination_id)
         return {
             "state": ev.state,
             "attempt": ev.attempt,
             "recorded_at": utc(ev.recorded_at),
             "retry_after": utc(ev.retry_after),
             "remote_id": ev.remote_id,
+            "release_url": (
+                canonical_release_url(dest.platform, ev.remote_id, dest.handle)
+                if dest and ev.remote_id
+                else None
+            ),
         }
 
     return {"destinations": [{"id": a.id, "platform": a.platform, "handle": a.handle,
@@ -228,7 +237,7 @@ def calendar(db: Session = Depends(get_db)):
                          for h, title in handoffs],
             "plans": [{"id": p.id, "destination_id": p.destination_id, "handoff_id": p.handoff_id,
                        "planned_at": utc(p.planned_at), "status": p.status, "updated_at": utc(p.updated_at),
-                       "latest_delivery": delivery_payload(p.id)}
+                       "latest_delivery": delivery_payload(p)}
                       for p in plans], "publishing_authorized": False}
 
 
@@ -484,13 +493,14 @@ def universal_preflight(plan_id: UUID, db: Session = Depends(get_db)):
 @router.get("/plans/{plan_id}/events")
 def plan_delivery_events(plan_id: UUID, db: Session = Depends(get_db)):
     workspace = owner(db)
-    plan = db.scalar(
-        select(ExportPlan)
+    row = db.execute(
+        select(ExportPlan, Destination)
         .join(Destination)
         .where(ExportPlan.id == str(plan_id), Destination.workspace_id == workspace)
-    )
-    if not plan:
+    ).first()
+    if not row:
         raise HTTPException(404, "Plan not found.")
+    plan, dest = row
     events = db.scalars(
         select(DeliveryEvent)
         .where(DeliveryEvent.plan_id == plan.id)
@@ -507,6 +517,11 @@ def plan_delivery_events(plan_id: UUID, db: Session = Depends(get_db)):
                 "recorded_at": utc(e.recorded_at),
                 "retry_after": utc(e.retry_after),
                 "remote_id": e.remote_id,
+                "release_url": (
+                    canonical_release_url(dest.platform, e.remote_id, dest.handle)
+                    if e.remote_id
+                    else None
+                ),
             }
             for e in events
         ],

@@ -7,6 +7,12 @@ from dotenv import load_dotenv
 from fastapi import HTTPException
 from openai import OpenAI
 from app.services.local_inference import VISION, local_client, local_enabled, local_json_chat
+from app.services.text_tiling import (
+    chunk_long_transcript,
+    deduplicate_candidates,
+    generate_tiling_candidates,
+)
+from app.services.youtube_import import load_video_signals
 
 load_dotenv()
 
@@ -177,15 +183,44 @@ def detect_moments(video_id: str):
             f"- Category / Niche: {rules.get('category', '')} · {rules.get('niche', '')}\n"
             f"- Editorial Selection Criteria: {rules.get('selection_criteria') or 'Prioritize high-retention moments.'}\n"
         )
-    prompt = f"""
+
+    signals = load_video_signals(video_id)
+    chapters = signals.get("chapters") or []
+    heatmap_peaks = signals.get("heatmap_peaks") or []
+    signals_block = ""
+    if chapters or heatmap_peaks:
+        parts = ["\nSOURCE AUDIENCE & STRUCTURE SIGNALS (use as strong hints, grounded in transcript):"]
+        if heatmap_peaks:
+            peak_str = ", ".join(
+                f"{p['start_time']:.1f}s–{p['end_time']:.1f}s (intensity {p['intensity']:.2f})"
+                for p in heatmap_peaks[:6]
+            )
+            parts.append(f"- YouTube Most-Replayed peaks: {peak_str}")
+        if chapters:
+            chap_str = "; ".join(
+                f"[{c['start_time']:.0f}s–{c['end_time']:.0f}s] {c['title']}"
+                for c in chapters[:15]
+            )
+            parts.append(f"- YouTube Chapters: {chap_str}")
+        signals_block = "\n".join(parts) + "\n"
+
+    chunks = chunk_long_transcript(segments, max_chars=14_000)
+
+    def _build_prompt(chunk_text: str, chunk_idx: int, chunk_total: int) -> str:
+        part_note = (
+            f" (Topic-aligned section {chunk_idx} of {chunk_total})"
+            if chunk_total > 1
+            else ""
+        )
+        return f"""
 You are an expert short-form video editor and content strategist.
 
-Analyze the timestamped transcript below and identify the strongest
+Analyze the timestamped transcript below{part_note} and identify the strongest
 standalone moments that could become engaging TikTok videos, Instagram
 Reels, Facebook Reels, and YouTube Shorts.
 
 VIDEO DURATION: {video_duration:.2f} seconds
-{niche_block}
+{niche_block}{signals_block}
 YOUR TASK:
 Find up to 10 strong clip candidates. Do not force 10 candidates if
 the content does not support that many.
@@ -241,67 +276,95 @@ Return valid JSON only, in exactly this structure:
 If no strong candidates exist, return an empty candidates array.
 
 TIMESTAMPED TRANSCRIPT:
-{transcript_text}
+{chunk_text}
 """
 
     try:
-        messages = [
-            {
-                "role": "system",
-                "content": (
-                    "You identify high-quality standalone short-form "
-                    "video moments. Follow the requested JSON schema "
-                    "and never invent transcript content or timestamps."
-                ),
-            },
-            {
-                "role": "user",
-                "content": prompt,
-            },
-        ]
-        if local_enabled():
-            local_res = local_json_chat(messages, model=VISION, temperature=0.3, timeout=180)
-            content = local_res["content"]
-        else:
-            client = get_client()
-            response = client.chat.completions.create(
-                model=_model,
-                messages=messages,
-                response_format={"type": "json_object"},
-                temperature=0.3,
-                timeout=180,
-            )
-            content = response.choices[0].message.content
-
-        if not content:
-            raise ValueError("The AI returned an empty response.")
-
-        ai_result = json.loads(content)
-        raw_candidates = ai_result.get("candidates", [])
-
-        if not isinstance(raw_candidates, list):
-            raise ValueError("The AI returned an invalid candidates structure.")
-
+        client = None if local_enabled() else get_client()
         candidates = []
+        chunk_total = len(chunks)
 
-        for candidate in raw_candidates:
-            if not isinstance(candidate, dict):
-                continue
-
-            validated = validate_candidate(
-                candidate,
-                video_duration,
-                min_seconds=rules.get("min_clip_seconds"),
-                max_seconds=rules.get("max_clip_seconds"),
+        for chunk_idx, chunk_segments in enumerate(chunks, start=1):
+            chunk_text = "\n".join(
+                f'[{segment["start"]:.2f} - {segment["end"]:.2f}] {segment["text"]}'
+                for segment in chunk_segments
+                if segment.get("text", "").strip()
             )
+            if not chunk_text.strip():
+                continue
+            messages = [
+                {
+                    "role": "system",
+                    "content": (
+                        "You identify high-quality standalone short-form "
+                        "video moments. Follow the requested JSON schema "
+                        "and never invent transcript content or timestamps."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": _build_prompt(chunk_text, chunk_idx, chunk_total),
+                },
+            ]
+            if local_enabled():
+                local_res = local_json_chat(messages, model=VISION, temperature=0.3, timeout=180)
+                content = local_res["content"]
+            else:
+                response = client.chat.completions.create(
+                    model=_model,
+                    messages=messages,
+                    response_format={"type": "json_object"},
+                    temperature=0.3,
+                    timeout=180,
+                )
+                content = response.choices[0].message.content
 
-            if validated:
-                candidates.append(validated)
+            if not content:
+                raise ValueError("The AI returned an empty response.")
 
-        candidates.sort(
-            key=lambda item: item["engagement_score"],
-            reverse=True,
-        )
+            ai_result = json.loads(content)
+            raw_candidates = ai_result.get("candidates", [])
+
+            if not isinstance(raw_candidates, list):
+                raise ValueError("The AI returned an invalid candidates structure.")
+
+            for candidate in raw_candidates:
+                if not isinstance(candidate, dict):
+                    continue
+
+                validated = validate_candidate(
+                    candidate,
+                    video_duration,
+                    min_seconds=rules.get("min_clip_seconds"),
+                    max_seconds=rules.get("max_clip_seconds"),
+                )
+
+                if validated:
+                    candidates.append(validated)
+
+        segmentation_source = "llm_texttiling_chunked" if chunk_total > 1 else "llm"
+        if not candidates and os.getenv("CLIPFLOW_TEXTTILING_FALLBACK", "1").strip() != "0":
+            fallback_raw = generate_tiling_candidates(
+                segments,
+                video_duration,
+                min_seconds=min_prompt,
+                max_seconds=max_prompt,
+                heatmap_peaks=heatmap_peaks,
+                chapters=chapters,
+            )
+            for candidate in fallback_raw:
+                validated = validate_candidate(
+                    candidate,
+                    video_duration,
+                    min_seconds=rules.get("min_clip_seconds"),
+                    max_seconds=rules.get("max_clip_seconds"),
+                )
+                if validated:
+                    candidates.append(validated)
+            if candidates:
+                segmentation_source = "text_tiling_fallback"
+
+        candidates = deduplicate_candidates(candidates)[:10]
 
         for index, candidate in enumerate(candidates, start=1):
             candidate["candidate_id"] = f"{video_id}_{index}"
@@ -310,6 +373,12 @@ TIMESTAMPED TRANSCRIPT:
             "video_id": video_id,
             "video_duration_seconds": round(video_duration, 2),
             "model": VISION if local_enabled() else _model,
+            "segmentation_source": segmentation_source,
+            "chunk_count": chunk_total,
+            "signals_used": {
+                "chapters": len(chapters),
+                "heatmap_peaks": len(heatmap_peaks),
+            },
             "candidate_count": len(candidates),
             "candidates": candidates,
             "status": "moments_detected",

@@ -10,14 +10,17 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import time
 from urllib.parse import urlsplit
 
 import httpx
 
 from app.services.delivery_adapter import Receipt
 from app.services.delivery_journal import DeliveryBlocked
+from app.services.provider_errors import classify_provider_error
 
 GRAPH_API = "https://graph.facebook.com/v21.0/"
 RUPLOAD_API = "https://rupload.facebook.com/video-upload/v21.0/"
@@ -165,14 +168,72 @@ class MetaAdapter:
         )
 
     def _map_error(self, response: httpx.Response) -> Receipt:
-        if response.status_code == 401:
-            return self._receipt("expired")
-        if response.status_code == 403:
-            return self._receipt("denied")
-        if response.status_code == 429:
-            raw = response.headers.get("retry-after", "60")
-            delay = int(raw) if raw.isdecimal() and int(raw) <= 86400 else 60
-            return self._receipt("throttled", wait_seconds=delay)
+        diag = classify_provider_error(
+            self.account.binding.platform,
+            response.status_code,
+            response.text,
+            retry_after_header=response.headers.get("retry-after"),
+        )
+        return self._receipt(diag.outcome, wait_seconds=diag.wait_seconds)
+
+    def _is_container_still_processing(self, response: httpx.Response) -> bool:
+        body = (response.text or "").lower()
+        return any(
+            tok in body
+            for tok in ("9007", "2207027", "4279009", "in_progress", "not ready", "media id is not available")
+        )
+
+    def poll_container_until_ready(
+        self,
+        base: str,
+        container_id: str,
+        *,
+        max_polls: int = 12,
+        poll_interval: float | None = None,
+    ) -> str:
+        """Postiz-inspired bounded status polling for Meta/Threads video containers."""
+        interval = (
+            poll_interval
+            if poll_interval is not None
+            else float(os.getenv("CLIPFLOW_META_POLL_SECONDS", "2.0"))
+        )
+        for _ in range(max_polls):
+            res = self.account.request(
+                "GET",
+                f"{base}{container_id}",
+                params={"fields": "id,status,status_code,error_message"},
+            )
+            if res.status_code != 200:
+                return "UNKNOWN"
+            body = res.json()
+            status_val = str(body.get("status_code") or body.get("status") or "").upper()
+            if status_val in {"FINISHED", "PUBLISHED"}:
+                return status_val
+            if status_val in {"ERROR", "EXPIRED"}:
+                return status_val
+            if interval > 0:
+                time.sleep(min(interval, 5.0))
+        return "TIMEOUT"
+
+    def _publish_with_container_wait(
+        self,
+        base: str,
+        publish_url: str,
+        container_id: str,
+    ) -> Receipt:
+        publish = self.account.request("POST", publish_url, data={"creation_id": container_id})
+        if publish.status_code not in (200, 201) and self._is_container_still_processing(publish):
+            state = self.poll_container_until_ready(base, container_id)
+            if state in {"ERROR", "EXPIRED"}:
+                return self._receipt("rejected", container_id)
+            if state not in {"FINISHED", "PUBLISHED"}:
+                return self._receipt("unknown")
+            publish = self.account.request("POST", publish_url, data={"creation_id": container_id})
+        if publish.status_code not in (200, 201):
+            return self._map_error(publish)
+        post_id = publish.json().get("id")
+        if isinstance(post_id, str) and ID_RE.fullmatch(post_id):
+            return self._receipt("accepted", post_id)
         return self._receipt("unknown")
 
     def _verify_local_file(self) -> bytes:
@@ -220,17 +281,11 @@ class MetaAdapter:
                     self.session_key,
                     json.dumps({"container_id": container_id, "platform": platform}),
                 )
-                publish = self.account.request(
-                    "POST",
+                return self._publish_with_container_wait(
+                    GRAPH_API,
                     f"{GRAPH_API}{account_id}/media_publish",
-                    data={"creation_id": container_id},
+                    container_id,
                 )
-                if publish.status_code not in (200, 201):
-                    return self._receipt("unknown")
-                post_id = publish.json().get("id")
-                if isinstance(post_id, str) and ID_RE.fullmatch(post_id):
-                    return self._receipt("accepted", post_id)
-                return self._receipt("unknown")
 
             if platform == "Threads":
                 media_url = checked_public_media_url(self.upload.public_media_url)
@@ -254,17 +309,11 @@ class MetaAdapter:
                     self.session_key,
                     json.dumps({"container_id": container_id, "platform": platform}),
                 )
-                publish = self.account.request(
-                    "POST",
+                return self._publish_with_container_wait(
+                    THREADS_API,
                     f"{THREADS_API}{account_id}/threads_publish",
-                    data={"creation_id": container_id},
+                    container_id,
                 )
-                if publish.status_code not in (200, 201):
-                    return self._receipt("unknown")
-                post_id = publish.json().get("id")
-                if isinstance(post_id, str) and ID_RE.fullmatch(post_id):
-                    return self._receipt("accepted", post_id)
-                return self._receipt("unknown")
 
             # Facebook Reels 3-step upload session
             start = self.account.request(

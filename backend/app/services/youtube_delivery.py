@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from app.services.delivery_adapter import Receipt
 from app.services.delivery_journal import DeliveryBlocked
+from app.services.provider_errors import classify_provider_error
 from app.services.youtube_auth import API, YouTubeError, data, request, vault
 from app.services.youtube_discovery import VIDEO
 
@@ -110,14 +111,14 @@ class YouTubeAdapter:
                 params={"part":"snippet,status","uploadType":"resumable","notifySubscribers":"false"},
                 headers={**headers,"X-Upload-Content-Type":"video/mp4","X-Upload-Content-Length":str(length)},
                 json=metadata)
-            if response.status_code in (401,403):
-                return self.receipt("expired" if response.status_code == 401 else "denied")
-            if response.status_code == 429:
-                wait = response.headers.get("retry-after","60")
-                if wait.isdecimal() and len(wait) <= 5 and int(wait) <= 86400:
-                    return self.receipt("throttled",delay=int(wait))
             if response.status_code != 200:
-                return self.receipt("unknown")
+                diag = classify_provider_error(
+                    "YouTube Shorts",
+                    response.status_code,
+                    response.text,
+                    retry_after_header=response.headers.get("retry-after"),
+                )
+                return self.receipt(diag.outcome, delay=diag.wait_seconds)
             url = checked_location(response.headers.get("location"))
             vault(self.account.store,"set_password",self.key,json.dumps({
                 "url":url, "length":length, "channel":self.account.binding.channel,

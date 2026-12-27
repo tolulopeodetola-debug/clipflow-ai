@@ -32,6 +32,7 @@ type DeliveryState = {
   recorded_at: string;
   retry_after: string | null;
   remote_id: string | null;
+  release_url?: string | null;
 };
 
 type Plan = {
@@ -467,6 +468,16 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
 
           {p.latest_delivery && <DeliveryTimeline planId={p.id} />}
           <div className="flex flex-wrap gap-4 text-sm text-indigo-300">
+            {p.latest_delivery?.release_url && (
+              <a
+                href={p.latest_delivery.release_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-emerald-300 hover:text-emerald-200"
+              >
+                View Live Post ↗
+              </a>
+            )}
             {p.status === "planned" && <a href={appConfig.apiBaseUrl.replace(/\/$/, "") + "/distribution/plans/" + p.id + "/download"}>Download MP4</a>}
             <button disabled={write.isPending} onClick={() => { preview.reset(); setEdit(p); }}>Reschedule</button>
             {p.status === "planned" && <button disabled={write.isPending} onClick={() => {

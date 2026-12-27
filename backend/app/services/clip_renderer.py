@@ -159,11 +159,11 @@ def detect_speaker_center_ratio(
     except Exception:
         return None
 
-    cascade_path = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
-    if not cascade_path.is_file():
-        return None
-    detector = cv2.CascadeClassifier(str(cascade_path))
-    if detector.empty():
+    frontal_path = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
+    profile_path = Path(cv2.data.haarcascades) / "haarcascade_profileface.xml"
+    frontal = cv2.CascadeClassifier(str(frontal_path)) if frontal_path.is_file() else None
+    profile = cv2.CascadeClassifier(str(profile_path)) if profile_path.is_file() else None
+    if (frontal is None or frontal.empty()) and (profile is None or profile.empty()):
         return None
 
     cap = cv2.VideoCapture(str(source_path))
@@ -180,7 +180,11 @@ def detect_speaker_center_ratio(
             if not ok or frame is None or frame.shape[1] <= 0:
                 continue
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            faces = detector.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(40, 40))
+            faces = ()
+            if frontal is not None and not frontal.empty():
+                faces = frontal.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(40, 40))
+            if len(faces) == 0 and profile is not None and not profile.empty():
+                faces = profile.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(40, 40))
             if len(faces) == 0:
                 continue
             # Prefer largest detected face in frame
@@ -192,6 +196,151 @@ def detect_speaker_center_ratio(
     if not centers:
         return None
     return max(0.0, min(1.0, float(median(centers))))
+
+
+def detect_scene_cuts(
+    source_path: Path,
+    start: float,
+    duration: float,
+    *,
+    sample_fps: float = 2.0,
+    hist_correlation_threshold: float = 0.65,
+    min_shot_seconds: float = 0.8,
+) -> list[float]:
+    """Detect shot boundaries (relative seconds in [0, duration]) via HSV histogram shifts."""
+    if duration < min_shot_seconds * 2:
+        return []
+    try:
+        import cv2
+    except Exception:
+        return []
+
+    cap = cv2.VideoCapture(str(source_path))
+    if not cap.isOpened():
+        return []
+
+    cuts: list[float] = []
+    prev_hist = None
+    last_cut = 0.0
+    step = 1.0 / max(sample_fps, 0.5)
+    t = 0.0
+    try:
+        while t < duration:
+            cap.set(cv2.CAP_PROP_POS_MSEC, (start + t) * 1000.0)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                t += step
+                continue
+            small = cv2.resize(frame, (160, 90))
+            hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+            hist = cv2.calcHist([hsv], [0, 1], None, [24, 16], [0, 180, 0, 256])
+            cv2.normalize(hist, hist, alpha=0, beta=1, norm_type=cv2.NORM_MINMAX)
+            if prev_hist is not None:
+                corr = float(cv2.compareHist(prev_hist, hist, cv2.HISTCMP_CORREL))
+                if corr < hist_correlation_threshold and (t - last_cut) >= min_shot_seconds and (duration - t) >= min_shot_seconds:
+                    cuts.append(round(t, 3))
+                    last_cut = t
+            prev_hist = hist
+            t += step
+    finally:
+        cap.release()
+    return cuts
+
+
+def merge_similar_crop_segments(
+    segments: list[dict],
+    *,
+    center_tolerance: float = 0.06,
+    max_segments: int = 24,
+) -> list[dict]:
+    """ClipsAI-inspired segment merging: coalesce adjacent shots with near-identical crop centers."""
+    if not segments:
+        return []
+    merged = [dict(segments[0])]
+    for seg in segments[1:]:
+        if abs(float(seg["center_x"]) - float(merged[-1]["center_x"])) <= center_tolerance:
+            merged[-1]["end"] = seg["end"]
+        else:
+            merged.append(dict(seg))
+    # Cap expression depth safely if a clip has extreme rapid-cut editing.
+    while len(merged) > max_segments:
+        # Merge the two shortest adjacent segments with closest centers.
+        best_idx = min(
+            range(len(merged) - 1),
+            key=lambda i: abs(float(merged[i]["center_x"]) - float(merged[i + 1]["center_x"])),
+        )
+        left, right = merged[best_idx], merged[best_idx + 1]
+        left_dur = max(0.01, float(left["end"]) - float(left["start"]))
+        right_dur = max(0.01, float(right["end"]) - float(right["start"]))
+        weighted = (float(left["center_x"]) * left_dur + float(right["center_x"]) * right_dur) / (left_dur + right_dur)
+        merged[best_idx] = {
+            "start": left["start"],
+            "end": right["end"],
+            "center_x": round(weighted, 4),
+        }
+        del merged[best_idx + 1]
+    return merged
+
+
+def detect_dynamic_crop_segments(
+    source_path: Path,
+    start: float,
+    duration: float,
+) -> list[dict]:
+    """Build per-shot 9:16 crop center segments across detected scene boundaries."""
+    cuts = detect_scene_cuts(source_path, start, duration)
+    bounds = [0.0] + cuts + [round(duration, 3)]
+    raw_segments: list[dict] = []
+    last_known_center: float | None = None
+
+    for idx in range(len(bounds) - 1):
+        seg_start = bounds[idx]
+        seg_end = bounds[idx + 1]
+        seg_dur = seg_end - seg_start
+        if seg_dur <= 0:
+            continue
+        samples = 3 if len(bounds) > 2 else 5
+        center = detect_speaker_center_ratio(source_path, start + seg_start, seg_dur, samples=samples)
+        if center is not None:
+            last_known_center = center
+        raw_segments.append({
+            "start": round(seg_start, 3),
+            "end": round(seg_end, 3),
+            "center_x": round(center, 4) if center is not None else None,
+        })
+
+    if last_known_center is None:
+        return []
+
+    # Backfill/forward-fill shots that briefly lost face lock with the nearest known speaker position.
+    first_valid = next(s["center_x"] for s in raw_segments if s["center_x"] is not None)
+    running = first_valid
+    filled: list[dict] = []
+    for seg in raw_segments:
+        if seg["center_x"] is not None:
+            running = seg["center_x"]
+        filled.append({
+            "start": seg["start"],
+            "end": seg["end"],
+            "center_x": running,
+        })
+
+    return merge_similar_crop_segments(filled)
+
+
+def build_dynamic_crop_x_expression(segments: list[dict]) -> str:
+    """Build an FFmpeg runtime crop X expression supporting static or multi-shot reframing."""
+    if not segments:
+        return "trunc((iw-ow)/2)"
+    if len(segments) == 1:
+        cx = float(segments[0]["center_x"])
+        return f"max(0,min(iw-ow,trunc(iw*{cx:.4f}-ow/2)))"
+
+    # Build nested piecewise-constant expression: if(lt(t,e0),cx0,if(lt(t,e1),cx1,...))
+    expr = f"{float(segments[-1]['center_x']):.4f}"
+    for seg in reversed(segments[:-1]):
+        expr = f"if(lt(t,{float(seg['end']):.3f}),{float(seg['center_x']):.4f},{expr})"
+    return f"max(0,min(iw-ow,trunc(iw*({expr})-ow/2)))"
 
 
 def vertical_filter(caption_path, watermark=None):
@@ -218,7 +367,7 @@ def build_render_filter_args(
     watermark=None,
     framing_mode: str = "pad",
 ) -> list[str]:
-    """Build FFmpeg video filter args for pad, blur_fill, or smart_crop framing modes."""
+    """Build FFmpeg video filter args for pad, blur_fill, or scene-aware dynamic smart_crop."""
     mode = (framing_mode or "pad").strip().lower()
     if mode not in {"pad", "blur_fill", "smart_crop"}:
         raise ValueError(f"Unsupported framing mode: {framing_mode}")
@@ -230,12 +379,12 @@ def build_render_filter_args(
         return ["-vf", vertical_filter(caption_path, watermark)]
 
     if mode == "smart_crop":
-        center = detect_speaker_center_ratio(source_path, start, duration)
-        if center is not None:
-            # Crop 9:16 window centered on detected speaker face, then scale to 720x1280.
+        crop_segments = detect_dynamic_crop_segments(source_path, start, duration)
+        if crop_segments:
+            x_expr = build_dynamic_crop_x_expression(crop_segments)
             crop_expr = (
-                f"crop=w='min(iw,trunc(ih*9/16/2)*2)':h='min(ih,trunc(iw*16/9/2)*2)':"
-                f"x='max(0,min(iw-ow,trunc(iw*{center:.4f}-ow/2)))':"
+                "crop=w='min(iw,trunc(ih*9/16/2)*2)':h='min(ih,trunc(iw*16/9/2)*2)':"
+                f"x='{x_expr}':"
                 "y='trunc((ih-oh)/2)'"
             )
             chain = [crop_expr, "scale=720:1280:flags=lanczos", "setsar=1"]

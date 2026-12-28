@@ -4,10 +4,8 @@ import { useState } from "react";
 
 import {
   useMutation,
-  useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/api/client";
 
 import {
   CheckCircle2,
@@ -342,139 +340,6 @@ export function ClipMetadataEditor({
           before publishing this clip.
         </p>
       )}
-
-      <CaptionQuickEditor clipId={clip.clip_id} />
-
     </section>
-  );
-}
-
-type CaptionEventRow = {
-  index: number;
-  start: string;
-  end: string;
-  text: string;
-};
-
-function CaptionQuickEditor({ clipId }: { clipId: string }) {
-  const client = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const [drafts, setDrafts] = useState<Record<number, string>>({});
-  const [framing, setFraming] = useState<"pad" | "blur_fill" | "smart_crop">("blur_fill");
-  const [loudnorm, setLoudnorm] = useState(true);
-
-  const captions = useQuery({
-    queryKey: ["clip-captions", clipId],
-    queryFn: ({ signal }) =>
-      apiRequest<{
-        clip_id: string;
-        version: number;
-        editable: boolean;
-        events: CaptionEventRow[];
-      }>(`/clips/${clipId}/captions`, { signal }),
-    enabled: open,
-  });
-
-  const rerender = useMutation({
-    mutationFn: () => {
-      const edits = Object.entries(drafts)
-        .filter(([, value]) => value.trim().length > 0)
-        .map(([idx, text]) => ({ index: Number(idx), text: text.trim() }));
-      return apiRequest<{
-        version: number;
-        framing_mode: string;
-        quality_status: string;
-        passed_checks: number;
-        total_checks: number;
-      }>(`/clips/${clipId}/captions`, {
-        method: "PUT",
-        body: JSON.stringify({
-          edits,
-          framing_mode: framing,
-          normalize_audio: loudnorm,
-        }),
-      });
-    },
-    onSuccess: async () => {
-      setDrafts({});
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ["clip-captions", clipId] }),
-        client.invalidateQueries({ queryKey: ["clip-details", clipId] }),
-        client.invalidateQueries({ queryKey: ["clip-library"] }),
-      ]);
-    },
-  });
-
-  return (
-    <details
-      className="mt-4 rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs"
-      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
-    >
-      <summary className="cursor-pointer font-medium text-indigo-300">
-        Fix captions, framing & audio loudness
-      </summary>
-      {captions.isPending && <p className="mt-2 text-zinc-400">Loading subtitle events…</p>}
-      {captions.isError && <p role="alert" className="mt-2 text-red-300">{captions.error.message}</p>}
-      {captions.data && (
-        <div className="mt-3 space-y-3">
-          {!captions.data.editable && (
-            <p className="text-amber-300">This clip already has a publishing handoff and cannot be re-rendered in place.</p>
-          )}
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label className="text-zinc-300">
-              Vertical framing mode
-              <select
-                value={framing}
-                disabled={!captions.data.editable || rerender.isPending}
-                onChange={(e) => setFraming(e.target.value as "pad" | "blur_fill" | "smart_crop")}
-                className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 p-1.5 text-zinc-100"
-              >
-                <option value="blur_fill">Blurred 9:16 backdrop fill</option>
-                <option value="smart_crop">Smart face-centered 9:16 crop</option>
-                <option value="pad">Aspect-fit black letterbox pad</option>
-              </select>
-            </label>
-            <label className="flex items-center gap-2 self-end pb-1.5 text-zinc-300">
-              <input
-                type="checkbox"
-                checked={loudnorm}
-                disabled={!captions.data.editable || rerender.isPending}
-                onChange={(e) => setLoudnorm(e.target.checked)}
-                className="h-4 w-4 accent-indigo-500"
-              />
-              <span>Normalize audio (-14 LUFS)</span>
-            </label>
-          </div>
-          <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
-            {captions.data.events.map((ev) => (
-              <div key={ev.index} className="space-y-1">
-                <span className="text-[10px] text-zinc-500">#{ev.index + 1} · {ev.start} → {ev.end}</span>
-                <input
-                  type="text"
-                  disabled={!captions.data.editable || rerender.isPending}
-                  value={drafts[ev.index] ?? ev.text}
-                  onChange={(e) => setDrafts((prev) => ({ ...prev, [ev.index]: e.target.value }))}
-                  className="w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-zinc-100"
-                />
-              </div>
-            ))}
-          </div>
-          <button
-            type="button"
-            disabled={!captions.data.editable || rerender.isPending}
-            onClick={() => rerender.mutate()}
-            className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
-          >
-            {rerender.isPending ? "Re-rendering & running QC…" : "Save captions & re-render clip"}
-          </button>
-          {rerender.error && <p role="alert" className="text-red-300">{rerender.error.message}</p>}
-          {rerender.data && (
-            <p role="status" className="text-emerald-300">
-              Re-rendered v{rerender.data.version} ({rerender.data.framing_mode}) · QC {rerender.data.quality_status} ({rerender.data.passed_checks}/{rerender.data.total_checks} checks).
-            </p>
-          )}
-        </div>
-      )}
-    </details>
   );
 }

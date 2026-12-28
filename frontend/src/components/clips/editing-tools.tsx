@@ -1,13 +1,17 @@
 "use client";
 
-import { useRef, useState } from "react";
+import Image from "next/image";
+import { getActiveProfileSlug, profileUrl } from "@/lib/profile-store";
+import { CLIP_API } from "./clip-api";
+import { updateClipMetadata } from "./clip-management-api";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api/client";
 import { type Clip, getPreviewUrl, posterUrl } from "./clip-api";
 
 type Cue = {index:number; start:string; end:string; text:string};
-type Track = {editable:boolean; version:number; events:Cue[]; candidate_start:number; candidate_end:number};
+type Track = {waveform:number[];versions:{version:number;clip_id:string;status:string;duration:number;quality:string}[];editable:boolean; version:number; events:Cue[]; candidate_start:number; candidate_end:number};
 type Edit = {text:string; start_cs:number; end_cs:number};
 const field = "min-w-0 rounded-md border border-white/15 bg-zinc-950 px-2 py-1.5";
 const button = "rounded-lg border border-white/15 px-3 py-2 text-indigo-200 hover:bg-white/5 disabled:opacity-50";
@@ -25,43 +29,139 @@ export function EditingTools({clip}:{clip:Clip}) {
   return <details className="space-y-3 rounded-xl border border-white/10 p-3" onToggle={e=>setOpen(e.currentTarget.open)}>
     <summary>Caption timeline and framing · v{clip.version}</summary>
     {track.error ? <p role="alert">{track.error.message}</p> : !track.data ? <p>Reading captions…</p> :
-      !track.data.editable ? <p>This version is queued. Manage the handoff in Schedule first.</p> :
-      <Timeline clip={clip} track={track.data}/>}
+      <><Versions clip={clip} track={track.data}/>{!track.data.editable ? <p>This version is queued. Manage the handoff in Schedule first.</p> :
+      <Timeline clip={clip} track={track.data}/>}</>}
   </details>;
 }
 
+type Draft = {edits:Record<number,Edit>;start:number;end:number;frame:string;center:number;normalize:boolean};
+function readLocal<T>(key:string,initial:T):T {
+  try { return JSON.parse(localStorage.getItem(key) ?? "null") ?? initial; }
+  catch { return initial; }
+}
+function saveLocal(key:string,data:unknown) {
+  try {
+    if(data==null)localStorage.removeItem(key);
+    else localStorage.setItem(key,JSON.stringify(data));
+    return true;
+  } catch { return false; }
+}
+function Versions({clip,track}:{clip:Clip;track:Track}) {
+  const [other,setOther]=useState<number>();
+  const version=track.versions.find(v=>v.version===other);
+  if(track.versions.length<2)return null;
+  return <details className="space-y-2 border-b border-white/10 pb-3">
+    <summary>Version history · {track.versions.length}</summary>
+    <p className="text-xs text-zinc-400">Open an earlier version to resume editing from that cut. Each version keeps its own decisions.</p>
+    {track.versions.map(v=><div key={v.clip_id} className="flex flex-wrap items-center gap-3">
+      <span>v{v.version} · {v.duration.toFixed(1)}s · {v.status.replaceAll("_"," ")}</span>
+      {v.clip_id===clip.clip_id?<span>Current</span>:<>
+        <Link className="text-indigo-300" href={"/clips?clip="+v.clip_id}>Open</Link>
+        {v.quality!=="failed" && <button className="text-indigo-300" onClick={()=>setOther(v.version)}>Compare</button>}
+      </>}
+    </div>)}
+    {version && <ComparePlayers clip={clip} peer={{url:profileUrl(CLIP_API+"/clips/"+version.clip_id+"/preview"),title:"Version "+version.version}} close={()=>setOther(undefined)}/>}
+  </details>;
+}
+
+function DraftFrame({body,id}:{body:string;id:string}){
+  const [settled,setSettled]=useState("");
+  useEffect(()=>{
+    const timer=setTimeout(()=>setSettled(body),650);
+    return ()=>clearTimeout(timer);
+  },[body]);
+  const frame=useQuery({
+    queryKey:["draft-frame",id,settled], enabled:!!settled && settled===body,retry:false,gcTime:0,refetchOnWindowFocus:false,
+    queryFn:({signal})=>apiRequest<{image:string;offset:number}>("/clips/"+id+"/caption-preview",{signal,method:"POST",body:settled}),
+  });
+  return <div className="rounded-xl bg-black p-2 text-center text-xs text-zinc-300">
+    {settled!==body || frame.isPending ? "Preparing preview…" : frame.error ? <span role="alert">{frame.error.message}</span> :
+      <><Image alt="Draft frame with edited captions" unoptimized src={"data:image/jpeg;base64,"+frame.data.image}
+        width={360} height={640} className="mx-auto mb-1 max-h-[40dvh] w-auto"/>Draft frame · {frame.data.offset.toFixed(2)}s after trim</>}
+  </div>;
+}
+
 function Timeline({clip,track}:{clip:Clip;track:Track}) {
-  const [edits,setEdits] = useState<Record<number,Edit>>({});
-  const [index,setIndex] = useState(0);
-  const cache = useQueryClient();
-  const end = Math.round(100*(track.candidate_end-track.candidate_start));
-  const current = track.events[index];
-  const value = current && (edits[index] ?? original(current));
-  const changed = Object.entries(edits).map(([i,v])=>({index:Number(i),...v}));
-  const invalid = changed.some(v=>!v.text.trim() || v.start_cs<0 || v.end_cs>end || !(v.end_cs>v.start_cs));
-  const render = useMutation({
-    mutationFn:(options:FormData)=>apiRequest<{clip_id:string;version:number;quality_status:string}>("/clips/"+clip.clip_id+"/captions",{
-      method:"PUT",body:JSON.stringify({edits:changed,expected_version:track.version,framing_mode:options.get("frame"),normalize_audio:options.has("normalize")})}),
-    onSuccess:()=>Promise.all(["clips","clip-library","ops-health","profiles"].map(k=>cache.invalidateQueries({queryKey:[k]}))),
+  const end=Math.round(100*(track.candidate_end-track.candidate_start));
+  const key="clipflow:edit:1:"+getActiveProfileSlug()+":"+clip.clip_id+":"+track.version;
+  const initial:Draft={edits:{},start:0,end,frame:"blur_fill",center:50,normalize:false};
+  const [draft,setDraft]=useState<Draft>(()=>readLocal(key,initial));
+  const [undo,setUndo]=useState<Draft[]>([]);
+  const [redo,setRedo]=useState<Draft[]>([]);
+  const [saved,setSaved]=useState(true);
+  const [index,setIndex]=useState(()=>{const i=readLocal(key+":cue",0);return track.events[i]?i:0});
+  const [showFrame,show]=useState(false);
+  const [position,seekTo]=useState<number>();
+  const cache=useQueryClient();
+  const {edits}=draft;
+  const current=track.events[index];
+  const value=current && (edits[index] ?? original(current));
+  const changed=Object.entries(edits).map(([i,v])=>({index:Number(i),...v}));
+  const invalid=changed.some(v=>!v.text.trim() || !Number.isFinite(v.start_cs) || !Number.isFinite(v.end_cs) || v.start_cs<0 || v.end_cs>end || !(v.end_cs>v.start_cs)) ||
+    draft.end-draft.start<Math.min(100,end) || draft.start<0 || draft.end>end;
+  function save(next:Draft){
+    setDraft(next);
+    setSaved(saveLocal(key,next));
+  }
+  function change(patch:Partial<Draft>){
+    setUndo([...undo.slice(-49),draft]);
+    setRedo([]);
+    save({...draft,...patch});
+  }
+  function update(part:Partial<Edit>){
+    seekTo(undefined);
+    change({edits:{...edits,[index]:{...value,...part}}});
+  }
+  const body={edits:changed,expected_version:track.version,trim_start_cs:draft.start,trim_end_cs:draft.end,
+    framing_mode:draft.frame==="manual"?"smart_crop":draft.frame,crop_center:draft.frame==="manual"?draft.center/100:null,
+    normalize_audio:draft.normalize};
+  const render=useMutation({
+    mutationFn:()=>apiRequest<{clip_id:string;version:number;quality_status:string}>("/clips/"+clip.clip_id+"/captions",{
+      method:"PUT",body:JSON.stringify(body)}),
+    onSuccess:async(result)=>{
+      if(result.quality_status!=="failed")saveLocal(key,null);
+      await Promise.all(["clips","clip-library","ops-health","profiles","caption-track"].map(k=>cache.invalidateQueries({queryKey:[k]})));
+    },
     retry:false,
   });
-  function seek(i:number) {
-    setIndex(i);
-    const player = document.getElementById("player-"+clip.clip_id) as HTMLVideoElement|null;
-    if (player) {
-      player.currentTime = (edits[i] ?? original(track.events[i])).start_cs/100;
-      void player.play().catch(()=>{});
-    }
+  const at=position ?? Math.min(draft.end-1,Math.max(draft.start,value?.start_cs ?? 0));
+  function jump(cs:number) {
+    const player=document.getElementById("player-"+clip.clip_id) as HTMLVideoElement|null;
+    if(player){player.currentTime=cs/100;void player.play().catch(()=>{});}
   }
-  function update(part:Partial<Edit>) {
-    setEdits({...edits,[index]:{...value,...part}});
+  function seek(i:number) {
+    setIndex(i);saveLocal(key+":cue",i);
+    seekTo(undefined);
+    jump((edits[i]??original(track.events[i])).start_cs);
   }
   return <form className="space-y-3" onSubmit={e=>{
     e.preventDefault();
-    if (window.confirm("Render a new version for review? The original video and its decisions will be preserved.")) render.mutate(new FormData(e.currentTarget));
+    if(window.confirm("Render this as a separate version for fresh review?"))render.mutate();
   }}>
-    <p className="text-xs leading-5 text-zinc-400">Select a cue to play the original. Changes appear in a new version after rendering. Each version needs its own approval and score.</p>
-    <fieldset disabled={render.isPending || render.isSuccess} className="min-w-0 space-y-3">
+    <p className="text-xs leading-5 text-zinc-400">Playback uses the original. Enable the draft frame to see changes before rendering.</p>
+    <fieldset disabled={render.isPending || (render.isSuccess && render.data.quality_status!=="failed")} className="min-w-0 space-y-3">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <button type="button" className={button} disabled={!undo.length} onClick={()=>{setRedo([...redo,draft]);save(undo.at(-1)!);setUndo(undo.slice(0,-1))}}>Undo</button>
+        <button type="button" className={button} disabled={!redo.length} onClick={()=>{setUndo([...undo,draft]);save(redo.at(-1)!);setRedo(redo.slice(0,-1))}}>Redo</button>
+        <button type="button" className="text-zinc-300" onClick={()=>{if(window.confirm("Discard this draft?")){change(initial);saveLocal(key,null);seekTo(undefined)}}}>Reset draft</button>
+        <span className={saved?"text-zinc-400":"text-amber-200"}>{saved?"Drafts save on this device":"Storage unavailable. Keep this clip open."}</span>
+      </div>
+      <label className="block text-xs">Source position · {(at/100).toFixed(2)}s
+        {!!track.waveform.length && <div className="relative mt-2 flex h-12 items-center overflow-hidden rounded-md bg-zinc-950">
+          {track.waveform.map((v,i)=><span key={i} className={"min-h-px flex-1 "+(i*end/160>=draft.start && i*end/160<draft.end?"bg-teal-400":"bg-zinc-700")} style={{height:100*v+"%"}}/>)}
+          <span className="absolute inset-y-0 w-px bg-white" style={{left:100*at/end+"%"}}/>
+        </div>}
+        <input type="range" aria-label="Source position" className="w-full accent-indigo-400" min={0} max={end} value={at}
+          onChange={e=>{seekTo(e.target.valueAsNumber);jump(e.target.valueAsNumber)}}/>
+      </label>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <button type="button" className={button} disabled={at>draft.end-100} onClick={()=>change({start:at})}>Set in</button>
+        <button type="button" className={button} disabled={at<draft.start+100} onClick={()=>change({end:at})}>Set out</button>
+        <span>{(draft.start/100).toFixed(2)} – {(draft.end/100).toFixed(2)}s</span>
+        <button type="button" onClick={()=>change({start:0,end})}>Full clip</button>
+      </div>
+      <label className="block"><input type="checkbox" checked={showFrame} onChange={e=>show(e.target.checked)}/> Show draft frame</label>
+      {showFrame && !invalid && <DraftFrame id={clip.clip_id} body={JSON.stringify({...body,preview_cs:at})}/>}
       {current && <>
         <div className="relative h-8 overflow-hidden rounded-md bg-zinc-950" aria-label="Caption timeline">
           {track.events.map((cue,i)=>{
@@ -85,17 +185,19 @@ function Timeline({clip,track}:{clip:Clip;track:Track}) {
         <textarea aria-label="Caption text" className={field+" w-full"} maxLength={300} required rows={2} value={value.text} onChange={e=>update({text:e.target.value})}/>
         {invalid ? <p role="alert" className="text-amber-300">Give each edited cue text and a valid range within the clip.</p> :
           value.text.length*100/(value.end_cs-value.start_cs)>20 && <p className="text-amber-300">Fast caption · over 20 characters per second</p>}
-        <button type="button" className="text-xs text-indigo-200" onClick={()=>{const copy={...edits};delete copy[index];setEdits(copy)}}>Reset cue</button>
+        <button type="button" className="text-xs text-indigo-200" onClick={()=>{const copy={...edits};delete copy[index];change({edits:copy})}}>Reset cue</button>
       </>}
       <label className="block">Framing
-        <select className={field+" mt-1 block w-full"} name="frame" defaultValue="blur_fill">
+        <select className={field+" mt-1 block w-full"} name="frame" value={draft.frame} onChange={e=>change({frame:e.target.value})}>
           <option value="pad">Fit with bars</option><option value="blur_fill">Fit with blurred background</option>
-          <option value="smart_crop">Follow face · blur if unavailable</option>
+          <option value="smart_crop">Follow speaker motion · blur if unavailable</option><option value="manual">Manual crop</option>
         </select>
       </label>
-      <label className="block"><input type="checkbox" name="normalize"/> Normalize audio</label>
+      {draft.frame==="manual" && <label className="block text-xs">Horizontal focus · {draft.center}%
+        <input type="range" min="0" max="100" className="block w-full accent-indigo-400" value={draft.center} onChange={e=>change({center:e.target.valueAsNumber})}/></label>}
+      <label className="block"><input type="checkbox" name="normalize" checked={draft.normalize} onChange={e=>change({normalize:e.target.checked})}/> Normalize audio</label>
       {changed.length>500 && <p role="alert">Render up to 500 edited cues per version.</p>}
-      <button className={button} disabled={invalid || changed.length>500 || render.isSuccess || render.isPending}>{render.isPending?"Rendering locally…":"Render new version"}</button>
+      <button className={button} disabled={invalid || changed.length>500 || render.isPending}>{render.isPending?"Rendering locally…":"Render new version"}</button>
     </fieldset>
     {render.error && <p role="alert" className="text-red-300">{render.error.message}</p>}
     {render.data && (render.data.quality_status==="failed" ? <p role="alert">This version failed quality checks. The original is unchanged.</p> :
@@ -125,23 +227,68 @@ export function ComparePlayers({clip,peer,close}:{clip:Clip;peer:{title:string;u
   </div>;
 }
 
-export function HookTest({id}:{id:string}) {
-  const [votes,setVotes]=useState<number[]>([]);
-  const [flip,setFlip]=useState(false);
-  const [end,setEnd]=useState(false);
+function randomOrder(){return Math.random()<.5}
+
+type Trial = {hooks:string[];votes:{code:string;option:number}[];ended:boolean;applied?:string};
+type Results = {editorial?:{cuts:{clip_id:string;title:string;views:number|null;retention:number|null;platform:string}[]}};
+
+export function HookTest({clip}:{clip:Clip}) {
+  const id=clip.clip_id;
+  const key="clipflow:headlines:1:"+getActiveProfileSlug()+":"+id+":"+clip.version;
+  const [trial,setTrial]=useState(()=>readLocal<Trial|null>(key,null));
+  const [code,setCode]=useState("");
+  const [saved,setSaved]=useState(true);
+  const [flip,setFlip]=useState(()=>randomOrder());
+  const cache=useQueryClient();
+  function store(next:Trial){
+    setTrial(next);setSaved(saveLocal(key,next));setCode("");setFlip(randomOrder());
+  }
   const run=useMutation({mutationFn:()=>apiRequest<{hooks:string[]}>("/clips/"+id+"/hook-options",{method:"POST"}),
-    onSuccess:()=>{setVotes([]);setFlip(Math.random()<.5);setEnd(false)}, retry:false});
+    onSuccess:({hooks})=>store({hooks,votes:[],ended:false}),retry:false});
+  const apply=useMutation({mutationFn:(title:string)=>updateClipMetadata(id,{title}),retry:false,
+    onSuccess:async(_,title)=>{
+      if(trial)store({...trial,applied:title});
+      await Promise.all(["clips","clip-details","clip-library","clip-library-stats","review-queue"].map(k=>cache.invalidateQueries({queryKey:[k]})));
+    }});
+  const metrics=useQuery({queryKey:["headline-results",id,trial?.applied],enabled:!!trial?.applied && trial.applied===clip.title,
+    queryFn:({signal})=>apiRequest<Results>("/operations/analytics",{signal}),retry:false});
+  const results=metrics.data?.editorial?.cuts.filter(c=>c.clip_id===id && c.title===trial?.applied);
+  const normalized=code.trim().toLowerCase();
+  const used=trial?.votes.some(v=>v.code===normalized);
+  const busy=run.isPending || apply.isPending;
   return <div className="space-y-2 border-t border-white/10 pt-3">
-    <button className="text-indigo-300" disabled={run.isPending} onClick={()=>run.mutate()}>
-      {run.isPending?"Drafting locally…":run.data?"Start a new headline test":"Draft two headlines with local AI"}</button>
+    <button className="text-indigo-300" disabled={busy} onClick={()=>{
+      if(!trial || window.confirm("Replace this browser’s headline test and votes?")){apply.reset();run.mutate()}
+    }}>{run.isPending?"Drafting locally…":trial?"Start a new headline test":"Draft two headlines with local AI"}</button>
     {run.error && <p role="alert">{run.error.message}</p>}
-    {run.data && <>
-      <p className="text-xs text-zinc-400">Check accuracy first. Ask each reviewer to pick once. Order is randomized and results stay hidden until you finish. Leaving this clip clears the test.</p>
-      {(flip && !end?[1,0]:[0,1]).map(n=><button key={n} disabled={end} className={button+" block w-full text-left"}
-        onClick={()=>{setVotes([...votes,n]);setFlip(Math.random()<.5)}}>
-        {run.data.hooks[n]} {end && " · "+votes.filter(v=>v===n).length+" votes"}</button>)}
-      {end?<p>Local preferences only. Headlines and media are unchanged.</p>:
-        <button className={button} disabled={!votes.length} onClick={()=>setEnd(true)}>Show results ({votes.length})</button>}
+    {!saved && <p role="alert">Browser storage unavailable. Keep this tab open.</p>}
+    {trial && <>
+      {!trial.ended && <>
+        <p className="text-xs text-zinc-400">Check accuracy before voting. One vote per code in this browser. Use an alias. Codes are stored locally and identities are unverified.</p>
+        <label className="block">Reviewer code<input autoComplete="off" maxLength={40} className={field+" mt-1 block w-full"} value={code} onChange={e=>setCode(e.target.value)}/></label>
+        {used && <p role="status">This code has voted.</p>}
+      </>}
+      {(flip && !trial.ended?[1,0]:[0,1]).map(n=>{
+        const title=trial.hooks[n];
+        const count=trial.votes.filter(v=>v.option===n).length;
+        const winner=count>trial.votes.length/2;
+        return trial.ended?<div key={n} className="rounded-lg bg-white/5 p-3">
+          <p>{title}</p><p className="text-xs text-zinc-400">{count} votes{winner?" · Preferred headline":""}</p>
+          {winner && !trial.applied && clip.review_status==="pending_review" && clip.title!==title &&
+            <button disabled={busy} className={button+" mt-2"} onClick={()=>{
+              if(window.confirm("Replace this clip’s title with the preferred headline?"))apply.mutate(title);
+            }}>Use as clip title</button>}
+        </div>:<button key={n} disabled={!normalized || used || busy} className={button+" block w-full text-left"}
+          onClick={()=>store({...trial,votes:[...trial.votes,{option:n,code:normalized}]})}>{title}</button>
+      })}
+      {trial.ended?<p className="text-xs text-zinc-400">Local preferences only. A tie leaves the title unchanged. Only pending clips can use the winning title here.</p>:
+        <button className={button} disabled={!trial.votes.length || busy} onClick={()=>store({...trial,ended:true})}>Show results ({trial.votes.length})</button>}
+      {apply.error && <p role="alert">{apply.error.message}</p>}
+      {trial.applied && <p>Applied title · {trial.applied}</p>}
+      {trial.applied===clip.title && trial.applied && <Link className="block text-indigo-200" href="/analytics">
+        {results?.length?results.map((r,i)=><span key={i} className="block">{r.platform} · {r.views??"—"} views · {r.retention==null?"Retention unavailable":r.retention+"% retention"}</span>):"View clip results in Analytics →"}
+        <span className="block text-xs">Clip performance cannot isolate the effect of this title.</span>
+      </Link>}
     </>}
   </div>;
 }

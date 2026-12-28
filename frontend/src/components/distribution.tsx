@@ -46,6 +46,8 @@ type Plan = {
   updated_at: string;
   status: string;
   latest_delivery?: DeliveryState | null;
+  delivery_mode:string;
+  decision_history:Decision[];
 };
 
 type Calendar = {
@@ -116,9 +118,9 @@ function WeekPlanner({data,now,move}:{data:Calendar;now:number;move:(p:Plan,stam
     d.setDate(d.getDate()+offset+i);
     return {label:d.toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"}),date:localStamp(d).slice(0,10)};
   });
-  const plans=data.plans.filter(p=>p.status==="planned");
+  const plans=data.plans.filter(p=>p.status==="planned" && !disposition(p));
   function movable(p:Plan) {
-    return !p.latest_delivery && Date.parse(p.planned_at)>now && data.handoffs.some(h=>h.id===p.handoff_id && h.rights_confirmed);
+    return p.delivery_mode!=="suspended" && !p.latest_delivery && Date.parse(p.planned_at)>now && data.handoffs.some(h=>h.id===p.handoff_id && h.rights_confirmed);
   }
   function drop(id:string,day:string) {
     const plan=plans.find(p=>p.id===id && movable(p));
@@ -182,7 +184,6 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
     enabled: !accounts && Boolean(activeDestId),
   });
   const [proposal,setProposal]=useState("");
-  const [checked,setChecked]=useState<Record<string,boolean>>({});
   const [approvedPage, setApprovedPage] = useState(1);
   const approvedClipsQuery = useQuery({
     queryKey: ["approved-clips-for-handoff", approvedPage],
@@ -246,7 +247,7 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
     <h1 className="text-3xl font-bold">{accounts ? "Accounts" : "Schedule"}</h1>
     <p className="rounded-lg border border-amber-700/40 bg-amber-900/10 p-4 text-sm text-amber-200">
       {creds?.live_publishing_enabled
-        ? "Live publishing flag is ON. Connected accounts require explicit operator confirmation and full revalidation before dispatch."
+        ? "Only plans with current, explicit approval can publish automatically. All new plans start as manual exports."
         : "Manual export only. Live publishing is disabled."}
     </p>
     {!accounts && <div className="flex flex-wrap gap-4 text-sm">
@@ -485,7 +486,7 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
             expected_updated_at: edit?.updated_at ?? null,
           };
           if ((e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "preview") preview.mutate(body);
-          else if (!edit || window.confirm("Reschedule this export to "+new Date(body.planned_at).toLocaleString()+" on this device?")) {
+          else if (!edit || window.confirm("Clear any publishing approval and reschedule as a manual export to "+new Date(body.planned_at).toLocaleString()+" on this device?")) {
             preview.reset(); write.mutate({ path: "plans", method: "PUT", body });
           }
         }}>
@@ -551,7 +552,9 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
         const canReconcile = deliveryState && ["submitting", "unknown", "accepted"].includes(deliveryState);
         const isVerified = deliveryState === "verified";
         const due = p.status==="planned" && !isVerified && Date.parse(p.planned_at)<=query.dataUpdatedAt;
-        const locked = due && !checked[p.id+p.updated_at];
+        const expiry=p.decision_history[0]?.expires_at;
+        const expired=!!expiry && Date.parse(expiry)<=query.dataUpdatedAt;
+        const locked = disposition(p) || p.delivery_mode==="suspended" || (due && p.delivery_mode!=="confirmed_unpublished");
         return <article key={p.id} className="space-y-3 rounded-xl border border-zinc-800 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold">{handoff.title}</h2>
@@ -561,44 +564,26 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
               </span>
             )}
           </div>
-          <p className="text-sm text-zinc-300">{profileLabel(account)} · {formatStatus(p.status)} · {new Date(p.planned_at).toLocaleString(undefined, { timeZone: account.timezone })} {account.timezone}</p>
-          {p.status === "planned" && !handoff.rights_confirmed &&
+          <p className="text-sm text-zinc-300">{profileLabel(account)} · {disposition(p)?"Closed":formatStatus(p.status)} · {new Date(p.planned_at).toLocaleString(undefined, { timeZone: account.timezone })} {account.timezone}</p>
+          {p.status === "planned" && !disposition(p) && !handoff.rights_confirmed &&
             <Link className="block text-sm text-amber-200 underline" href={`/sources#rights-${handoff.video_id}`}>Export blocked. Review source permissions →</Link>}
-          {due && <div className="space-y-2 rounded-lg border border-amber-400/25 bg-amber-400/5 p-3 text-sm text-amber-200">
-            <p className="font-semibold">Past due · No verified receipt</p>
-            <p>Check {profileLabel(account)} for this video and its posting time. If it is already posted or uncertain, leave this plan unchanged and keep the post link for reconciliation.</p>
-            {!p.latest_delivery && <label className="flex gap-2"><input type="checkbox" checked={!locked} onChange={e=>setChecked({...checked,[p.id+p.updated_at]:e.target.checked})}/>
-              I checked the destination and confirmed nothing was posted.</label>}
-          </div>}
+          <DecisionPanel key={p.updated_at+"-"+deliveryState} plan={p} account={account} due={due} expired={expired} live={!!creds?.live_publishing_enabled}/>
           {["Instagram Reels", "Facebook Reels"].includes(account.platform) && p.status === "planned" &&
             <ReelsPreview key={p.updated_at} plan={p} />}
-          {account.platform === "YouTube Shorts" && p.status === "planned" &&
-            <YouTubePreview key={p.updated_at} plan={p} />}
           {["TikTok", "X", "Threads"].includes(account.platform) && p.status === "planned" &&
             <PlatformPreflight key={p.updated_at} plan={p} platform={account.platform} />}
-          {["Instagram Reels", "Threads"].includes(account.platform) && p.status === "planned" && handoff.rights_confirmed && (
+          {["Instagram Reels", "Threads"].includes(account.platform) && p.status === "planned" && !locked && handoff.rights_confirmed && (
             <StageMediaControl planId={p.id} configured={Boolean(creds?.r2_s3_media_host_configured)} />
           )}
 
           {p.status === "planned" && account.platform !== "TikTok" && account.connected && (
             <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-              {!deliveryState || deliveryState === "retry_wait" ? (
-                <button
-                  disabled={locked || write.isPending || !handoff.rights_confirmed || !creds?.live_publishing_enabled}
-                  className="rounded-lg bg-emerald-700 px-3 py-1.5 font-medium text-white hover:bg-emerald-600 disabled:opacity-40"
-                  title={creds?.live_publishing_enabled ? "Dispatch through delivery journal" : "Set CLIPFLOW_LIVE_PUBLISHING_ENABLED=1 on backend"}
-                  onClick={() => {
-                    if (window.confirm(`Authorize live submission of "${handoff.title}" to ${profileLabel(account)}?`)) {
-                      write.mutate({
-                        path: `plans/${p.id}/publish`,
-                        body: { authorized: true, privacy: "private", made_for_kids: false, synthetic_media: false },
-                      });
-                    }
-                  }}
-                >
-                  {creds?.live_publishing_enabled ? "Publish now (guarded)" : "Live publish disabled"}
-                </button>
-              ) : null}
+              {due && !expired && p.delivery_mode==="automatic" && (!deliveryState || deliveryState==="retry_wait") && <button
+                disabled={write.isPending || !handoff.rights_confirmed || !creds?.live_publishing_enabled}
+                className={button} onClick={()=>{
+                  if(window.confirm("Submit this exact approved plan now?"))write.mutate({path:"plans/"+p.id+"/publish",
+                    body:{authorized:true,decision_id:p.decision_history[0].id}});
+                }}>Submit approved plan</button>}
               {canReconcile && (
                 <button
                   disabled={write.isPending}
@@ -632,9 +617,9 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
                 View Live Post ↗
               </a>
             )}
-            {p.status === "planned" && !locked && handoff.rights_confirmed && <a href={profileUrl(appConfig.apiBaseUrl.replace(/\/$/, "") + "/distribution/plans/" + p.id + "/download")}>Download MP4</a>}
+            {p.status === "planned" && !locked && !p.latest_delivery && p.delivery_mode!=="automatic" && handoff.rights_confirmed && <a href={profileUrl(appConfig.apiBaseUrl.replace(/\/$/, "") + "/distribution/plans/" + p.id + "/download")}>Download MP4</a>}
             <button disabled={locked || write.isPending || !handoff.rights_confirmed || !!p.latest_delivery} className="disabled:opacity-40" onClick={() => { preview.reset(); setProposal(localStamp(new Date(p.planned_at))); setEdit(p); requestAnimationFrame(()=>document.getElementById("slot-editor")?.scrollIntoView({block:"center"})); }}>Reschedule</button>
-            {p.status === "planned" && !p.latest_delivery && <button disabled={locked || write.isPending} onClick={() => {
+            {p.status === "planned" && !disposition(p) && !p.latest_delivery && <button disabled={locked || write.isPending} onClick={() => {
               if (window.confirm("Cancel this plan? The clip stays queued until you withdraw its handoff.")) write.mutate({ path: "plans/" + p.id + "/cancel", body: { expected_updated_at: p.updated_at } });
             }}>Cancel plan</button>}
             <Link href={`/clips?clip=${handoff.clip_id}`}>Inspect clip</Link>
@@ -722,49 +707,118 @@ function AccountConnectionPanel({
   );
 }
 
-type YouTubeCheck = {
-  metadata: { snippet: { title: string; description: string }; status: { privacyStatus: string } };
-  media_sha256: string;
-  plan_updated_at: string;
+type PostSettings = {privacy:string;made_for_kids:boolean;synthetic_media:boolean};
+type Decision = {id:number;media_sha256:string|null;account:string|null;planned_at:string|null;expires_at:string|null;state:string;reason:string;recorded_at:string;settings:PostSettings|null;post_url:string|null;published_at:string|null};
+type Approval = {fingerprint:string;media_sha256:string;account:string;handle:string;title:string;description:string;planned_at:string;settings:PostSettings};
+const labels:Record<string,string> = {
+  manual:"Manual export only", awaiting_approval:"Awaiting approval", automatic:"Automatic publishing approved",
+  suspended:"Suspended", confirmed_unpublished:"Confirmed unpublished", reported_posted:"Reported posted by owner",
+  abandoned:"Closed without posting",
 };
-
-function YouTubePreview({ plan }: { plan: Plan }) {
-  const check = useMutation({
-    mutationFn: (body: object) => apiRequest<YouTubeCheck>("/distribution/plans/" + plan.id + "/youtube-preview",
-      { method: "POST", body: JSON.stringify(body) }),
+function disposition(p:Plan) {
+  return ["reported_posted","abandoned"].includes(p.delivery_mode) || p.latest_delivery?.state==="verified";
+}
+function DecisionPanel({plan,account,due,live,expired}:{expired:boolean;plan:Plan;account:Profile;due:boolean;live:boolean}) {
+  const client=useQueryClient();
+  const root="/distribution/plans/"+plan.id;
+  const mode=plan.delivery_mode;
+  const recent=plan.decision_history[0];
+  const delivery=plan.latest_delivery?.state;
+  const uncertain=delivery && ["submitting","unknown","accepted"].includes(delivery);
+  const youtube=account.platform==="YouTube Shorts";
+  const canPrepare=account.platform!=="TikTok" && (account.connected || youtube) && (!delivery || delivery==="retry_wait");
+  const [action,setAction]=useState("");
+  const prepare=useMutation({
+    mutationFn:(settings:PostSettings|null)=>apiRequest<Approval>(root+"/approval-preview",{
+      method:"POST",body:JSON.stringify({settings})}),retry:false,
   });
-  return <details className="py-2 text-sm">
-    <summary className="cursor-pointer text-indigo-300">YouTube preflight</summary>
-    <p className="my-3 text-zinc-400">Local check only. These selections are temporary. No upload or account access.</p>
-    <form className="grid gap-3 md:grid-cols-3" onChange={() => check.reset()} onSubmit={e => {
-      e.preventDefault();
-      const fields = new FormData(e.currentTarget);
-      check.mutate({
-        privacy: fields.get("privacy"),
-        made_for_kids: fields.get("kids") === "yes",
-        synthetic_media: fields.get("synthetic") === "yes",
-      });
-    }}>
-      <label>Visibility<select className={field} name="privacy" required defaultValue="">
-        <option value="" disabled>Select visibility</option>
-        <option value="private">Private</option><option value="unlisted">Unlisted</option><option value="public">Public</option>
-      </select></label>
-      {[["kids", "Made for kids?"], ["synthetic", "Realistic altered or synthetic media?"]].map(([name, label]) =>
-        <label key={name}>{label}<select className={field} required name={name} defaultValue="">
-          <option value="" disabled>Choose</option><option value="yes">Yes</option><option value="no">No</option>
-        </select></label>)}
-      <button className={button} disabled={check.isPending}>Check YouTube metadata</button>
-    </form>
-    {check.error && <p role="alert">{check.error.message}</p>}
-    {check.data && <div role="status" className="mt-3 break-words">
-      {check.data.plan_updated_at !== plan.updated_at ? "Plan changed. Refresh before checking again." : <>
-        <p>Local checks passed · {formatStatus(check.data.metadata.status.privacyStatus)}</p>
-        <p>{check.data.metadata.snippet.title}</p>
-        <p>{check.data.metadata.snippet.description}</p>
-        <p className="break-all text-xs text-zinc-400">SHA-256 · {check.data.media_sha256}</p>
-      </>}
+  const decide=useMutation({
+    mutationFn:(body:object)=>apiRequest(root+"/decisions",{method:"POST",body:JSON.stringify({
+      expected_updated_at:plan.updated_at,...body})}),retry:false,
+    onSettled:()=>Promise.all(["distribution","profiles","ops-health","metrics"].map(key=>
+      client.invalidateQueries({queryKey:[key]}))),
+  });
+  const ready=prepare.data;
+  const closed=disposition(plan) || plan.status!=="planned";
+  return <section className="space-y-3 text-sm">
+    <div className="flex flex-wrap items-center gap-3">
+      <span className="rounded-lg bg-white/5 px-2.5 py-1.5">{expired && !closed?"Approval expired":labels[mode]}</span>
+      {recent?.post_url && <a className="text-indigo-200 underline" href={recent.post_url} target="_blank" rel="noopener noreferrer">Open reported post ↗</a>}
+      {mode==="automatic" && !closed && <span className="text-xs text-amber-200">{expired?"Review the plan again before publishing.":recent?.expires_at && "Expires "+new Date(recent.expires_at).toLocaleString()+". Rescheduling clears approval."}</span>}
+    </div>
+    {mode==="reported_posted" && <p className="text-zinc-400">Owner report only. Audience metrics require a provider receipt.</p>}
+    {due && !closed && <p className="rounded-lg border border-amber-400/25 bg-amber-400/5 p-3 text-amber-200">
+      {uncertain?"Submission unresolved. Reconcile the provider receipt before any retry.":
+       mode==="confirmed_unpublished"?"Destination checked. You can reschedule or close this plan.":
+       "Past due · No verified receipt. Check the destination before acting. Suspend this plan if the outcome is uncertain."}
+    </p>}
+    {!closed && <div className="space-y-3">
+      <label className="block text-zinc-300">Plan action
+        <select value={action} disabled={prepare.isPending || decide.isPending} onChange={e=>{setAction(e.target.value);prepare.reset();decide.reset()}} className={field}>
+          <option value="">Choose an action</option>
+          {mode!=="suspended" && <option value="suspended">Suspend delivery</option>}
+          {!uncertain && <>
+            {due && <option value="confirmed_unpublished">Record that nothing was posted</option>}
+            <option value="reported_posted">Record manual publication</option>
+            {(!due || mode==="confirmed_unpublished") && <option value="abandoned">Close without posting</option>}
+            {mode!=="manual" && <option value="manual">Return to manual export</option>}
+            {account.platform!=="TikTok" && <option value="awaiting_approval">Request publishing approval</option>}
+            {canPrepare && <option value="automatic">Review automatic publishing settings</option>}
+          </>}
+        </select>
+      </label>
+      {action==="automatic" && <form className="grid gap-3 sm:grid-cols-3" onChange={()=>prepare.reset()} onSubmit={e=>{
+        e.preventDefault();
+        const fields=new FormData(e.currentTarget);
+        prepare.mutate(youtube?{privacy:String(fields.get("visibility")),made_for_kids:fields.get("kids")==="yes",synthetic_media:fields.get("synthetic")==="yes"}:null);
+      }}>
+        {youtube && <>
+          <label>Visibility<select name="visibility" className={field} required disabled={prepare.isPending} defaultValue="">
+            <option disabled value="">Choose</option><option value="private">Private</option><option value="unlisted">Unlisted</option><option value="public">Public</option>
+          </select></label>
+          {[["kids","Made for children?"],["synthetic","Contains realistic synthetic media?"]].map(([key,label])=>
+            <label key={key}>{label}<select name={key} required disabled={prepare.isPending} className={field} defaultValue="">
+              <option value="" disabled>Choose</option><option value="yes">Yes</option><option value="no">No</option>
+            </select></label>)}
+        </>}
+        <button className={button} disabled={prepare.isPending}>Preview exact submission</button>
+      </form>}
+      {ready && <div className="space-y-2 break-words rounded-lg border border-white/15 p-3">
+        <strong>{ready.title}</strong><p>{ready.description}</p>
+        <p>{account.platform} · @{ready.handle} · account {ready.account || "unconnected"} · {new Date(ready.planned_at).toLocaleString()}</p>
+        {youtube && <p>{formatStatus(ready.settings.privacy)} · Children’s content {ready.settings.made_for_kids?"Yes":"No"} · Synthetic media {ready.settings.synthetic_media?"Yes":"No"}</p>}
+        <p className="break-all text-xs text-zinc-400">Video SHA-256 · {ready.media_sha256}</p>
+        {(!live || !ready.account) && <p className="text-amber-200">Preview only. Authorization needs a connected account and live publishing.</p>}
+      </div>}
+      {!!action && (action!=="automatic" || (ready?.account && live)) && <form key={action} className="space-y-3" onSubmit={e=>{
+        e.preventDefault();
+        const form=new FormData(e.currentTarget);
+        const extra=action==="reported_posted"?{post_url:form.get("link"),published_at:new Date(String(form.get("time"))).toISOString()}:
+          action==="automatic"?{settings:youtube?ready?.settings:null,fingerprint:ready?.fingerprint,confirm_automatic:true}:{};
+        if(window.confirm(action==="automatic"?"Authorize the exact preview for automatic delivery? A due plan may publish immediately.":"Save this decision to the permanent plan history?")){
+          decide.mutate({state:action,reason:form.get("reason"),...extra});
+        }
+      }}>
+        {action==="reported_posted" && <>
+          <label className="block">Public post link<input required type="url" name="link" className={field} maxLength={512}/></label>
+          <label className="block">Published at · device time<input type="datetime-local" name="time" className={field} required/></label>
+        </>}
+        <label className="block">Evidence or reason<input required name="reason" minLength={3} maxLength={500} className={field} placeholder="Record what you checked. Omit credentials."/></label>
+        {action==="confirmed_unpublished" && <label className="block"><input required type="checkbox"/> I checked this account and confirmed nothing was posted.</label>}
+        <button className={button} disabled={decide.isPending}>{action==="automatic"?"Authorize automatic delivery":"Save decision"}</button>
+      </form>}
+      {(prepare.error || decide.error) && <p role="alert" className="text-amber-200">{prepare.error?.message ?? decide.error?.message}</p>}
     </div>}
-  </details>;
+    {recent && <details className="space-y-2"><summary>Plan history · {plan.decision_history.length}</summary>
+      {plan.decision_history.map(item=><div key={item.id} className="break-words border-t border-white/10 pt-2 text-xs text-zinc-300">
+        <p>{new Date(item.recorded_at).toLocaleString()} · {labels[item.state]} · {item.reason}</p>
+        {item.planned_at && <p>Approved account · {item.account} · {new Date(item.planned_at).toLocaleString()}</p>}
+        {item.media_sha256 && <p className="break-all">Video SHA-256 · {item.media_sha256}</p>}
+        {item.published_at && <p>Reported publication · {new Date(item.published_at).toLocaleString()}</p>}
+        {item.settings?.privacy && <p>{item.settings.privacy} · Children’s content {item.settings.made_for_kids?"Yes":"No"} · Synthetic media {item.settings.synthetic_media?"Yes":"No"}</p>}
+      </div>)}
+    </details>}
+  </section>;
 }
 
 function ReelsPreview({ plan }: { plan: Plan }) {

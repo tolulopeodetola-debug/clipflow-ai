@@ -265,7 +265,7 @@ function ClipPreview({
               ["Export checks and download", <ClipDeliveryPanel key="delivery" clip={clip}/>],
               ["Quality report", <ClipQualityDetails key="quality" clipId={clip.clip_id}/>],
               ["Scoring evidence", <ClipScoringPanel key="score" clipId={clip.clip_id}/>],
-              ["Title and description", <ClipMetadataEditor key="metadata" clip={clip} onUpdated={onUpdated}/>],
+              ["Title and description", <ClipMetadataEditor key={clip.clip_id+":"+ clip.title} clip={clip} onUpdated={onUpdated}/>],
             ].map(([name, content]) => <details key={String(name)} className={panel + " p-4 text-sm"}>
               <summary className="font-medium text-zinc-200">{name}</summary><div className="mt-3">{content}</div>
             </details>)}
@@ -729,7 +729,7 @@ export function ClipLibrary({
           <section key={current.clip_id} className="min-w-0 space-y-4">
             <div className="flex flex-wrap gap-2"><StatusBadge status={current.quality_status}/><StatusBadge status={current.review_status}/></div>
             <h2 className="text-xl font-semibold">{current.title}</h2>
-            <ReviewContext clip={current} choose={setFocus}/>
+            <ReviewContext key={current.clip_id} clip={current} choose={setFocus}/>
             {current.preview_url && failedPreview !== current.clip_id ? <ClipReviewPanel clip={current} navigate={clips.length > 1 || totalPages > 1 ? navigateClip : undefined} onUpdated={updated => {
               if (updated.review_status !== "pending_review") {
                 if (clips.length === 1 && page > 1) setPage(page - 1);
@@ -739,7 +739,7 @@ export function ClipLibrary({
             }}/> : <p role="alert" className="text-sm text-amber-300">Preview unavailable. Check the render before making a decision.</p>}
             {[
               ["Quality report", <ClipQualityDetails key="quality" clipId={current.clip_id}/>],
-              ["Title and description", <ClipMetadataEditor key="metadata" clip={current} onUpdated={refresh}/>],
+              ["Title and description", <ClipMetadataEditor key={current.clip_id+":"+ current.title} clip={current} onUpdated={refresh}/>],
               ["Scoring evidence", <ClipScoringPanel key="score" clipId={current.clip_id}/>],
               ["Export and delivery", <ClipDeliveryPanel key="delivery" clip={current}/>],
             ].map(([name, content]) => <details key={String(name)} className={panel + " p-4 text-sm"}>

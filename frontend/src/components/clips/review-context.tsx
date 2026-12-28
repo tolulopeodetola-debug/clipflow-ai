@@ -27,6 +27,10 @@ export function ReviewContext({clip, choose}: {clip: Clip; choose: (id: string) 
       "/clips/"+clip.clip_id+"/editorial-checks",{signal}),
     enabled:checks, retry:false,
   });
+  const story=useMutation({
+    mutationFn:()=>apiRequest<{completeness:number;context:string;emotional_arc:string;payoff:string;suggestion:string}>(
+      "/clips/"+clip.clip_id+"/story-review",{method:"POST"}),retry:false,
+  });
   const stories = useMutation({
     mutationFn:()=>apiRequest<{checked:number;matches:{clip_id:string;title:string}[]}>(
       "/clips/"+clip.clip_id+"/compare-stories",{method:"POST"}),
@@ -64,6 +68,18 @@ export function ReviewContext({clip, choose}: {clip: Clip; choose: (id: string) 
             <p>{captions.lines} cues · {captions.fast} above 20 characters/sec · {captions.invalid} timing issues</p>
           </> : <p>Caption timing unavailable.</p>}
         </div>}
+      <button className="block text-indigo-300" disabled={story.isPending} onClick={()=>story.mutate()}>
+        {story.isPending?"Reading the story…":"Analyze story locally"}
+      </button>
+      {story.error && <p role="alert">{story.error.message}</p>}
+      {story.data && <div className="space-y-2 rounded-lg bg-white/5 p-3 text-zinc-300">
+        <p className="text-xs text-zinc-400">Caption analysis · Local AI estimate · Advisory only</p>
+        <p>Story completeness · {story.data.completeness}/100</p>
+        <p>Setup · {story.data.context}</p>
+        <p>Emotional arc · {story.data.emotional_arc}</p>
+        <p>Payoff · {story.data.payoff}</p>
+        <p className="text-indigo-200">Suggested edit · {story.data.suggestion}</p>
+      </div>}
       <button className="text-indigo-300" disabled={stories.isPending} onClick={()=>stories.mutate()}>
         {stories.isPending ? "Comparing story summaries…" : "Compare stories with local Ollama"}
       </button>
@@ -72,7 +88,7 @@ export function ReviewContext({clip, choose}: {clip: Clip; choose: (id: string) 
         <p className="text-zinc-400">{stories.data.matches.length} possible repeats among {stories.data.checked} recent cuts. Check the videos before deciding.</p>
         {stories.data.matches.map(m=><Link key={m.clip_id} className="block text-indigo-300" href={`/clips?clip=${m.clip_id}`}>{m.title} →</Link>)}
       </div>}
-      <HookTest id={clip.clip_id}/>
+      <HookTest key={clip.clip_id} clip={clip}/>
     </details>
     {clip.preview_url && <EditingTools clip={clip}/>}
     <button className="text-sm font-medium text-indigo-300" onClick={() => void comparison.refetch()} disabled={comparison.isFetching}>

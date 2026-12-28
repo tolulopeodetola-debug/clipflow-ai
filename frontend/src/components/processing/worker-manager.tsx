@@ -52,7 +52,7 @@ export function WorkerManager({queued}: {queued:number}) {
       <progress aria-label="Occupied slots" max={d.managed.processing.slots} value={d.running} className="w-full accent-indigo-400"/>
     </div>}
     {(r.memory_used_pct!=null && r.memory_used_pct>=90 || r.disk_free<5*1024**3 || r.load_one_minute>r.cpu_count) &&
-      <p className="text-sm text-amber-200">Limited host resources. Check memory, CPU and disk space before adding more slots.</p>}
+      <p className="text-sm text-amber-200">{r.disk_free<2*1024**3?"Managed processing pauses new jobs below 2 GB free.":"Managed processing limits new work to one slot while resources are constrained."} Running jobs continue.</p>}
     {(["processing","supervisor"] as const).map(worker=>{
       const m = d.managed[worker];
       const heartbeat = d.workers.find(w=>w.worker_name === worker);

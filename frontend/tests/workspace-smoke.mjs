@@ -1,4 +1,4 @@
-// Optional local Chrome check. Requires two playable pending clips and playwright-core.
+// Optional local Chrome check. Requires two playable pending clips with editable captions and playwright-core.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright-core");
@@ -53,6 +53,18 @@ async function checkWorkspace() {
             assert.ok(frame && toolbar && frame.y + frame.height <= toolbar.y - 36, "Landscape controls overlap");
             await page.setViewportSize({width, height:850});
           }
+          const timeline = page.getByText(/Caption timeline and framing/).first();
+          const cue = page.getByLabel("Caption text");
+          if (width === 375) {
+            await timeline.click();
+            const original = await cue.inputValue();
+            await cue.fill("Local draft");
+            await page.getByRole("button", {name:"Undo",exact:true}).click();
+            assert.equal(await cue.inputValue(), original);
+            await page.getByRole("button", {name:"Redo",exact:true}).click();
+            assert.equal(await cue.inputValue(), "Local draft");
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+          }
           await page.locator("#review-reason").fill("Draft for local test");
           await page.getByRole("button", {name: "Next clip",exact:true}).click();
           await page.waitForFunction(id => {
@@ -67,6 +79,10 @@ async function checkWorkspace() {
           await page.getByRole("button", {name:"Previous",exact:true}).click();
           await page.waitForFunction(id => document.querySelector("video[controls]")?.src.includes(id), id);
           assert.equal(await page.locator("#review-reason").inputValue(), "Draft for local test");
+          if (width === 375) {
+            await timeline.click();
+            assert.equal(await cue.inputValue(), "Local draft");
+          }
           await page.locator("#review-reason").fill("");
           await page.locator("#review-reason").press("ArrowRight");
           assert.equal(new URL(page.url()).searchParams.get("clip"), id);

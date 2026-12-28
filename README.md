@@ -25,6 +25,16 @@ In frontend/ run `npm ci` then `npm run dev`. Defaults target loopback ports 300
 
 Processing is separate. After authorizing model downloads and any API spend, run `.venv/bin/python -m app.workers.processing_worker` in backend/ against an isolated queue. First transcription can fetch Whisper small. Leave automation and live providers disabled during baseline checks.
 
+## Daily workspace
+
+Home opens the current profile’s review queue, export exceptions, source permissions and worker check-ins. Profiles compares all brands in one view. Content groups Sources, Discovery, Processing and Clip library. Review includes the video queue and Test crowd. Publishing groups Schedule and Accounts. Analytics shows measured performance. Autopilot and Settings remain accessible from the sidebar.
+
+Use **Sources → Source library → Source rights** to replace any generic import confirmation with evidence for the specific video. Confirm only the permissions you actually hold. Retrieval and queueing cannot grant redistribution or commercial rights. The API rejects requests to set `auto_rights` or `auto_record_rights` to true. Existing records are preserved for audit.
+
+Human Review overrides conflicting stored settings. Switching review modes pauses an existing policy. Choose Hybrid review before enabling automatic approval, then inspect the paused policy in Autopilot. A daily goal is a planning target. Destination limits govern scheduling. Caption style changes apply to new renders.
+
+Check the destination before retrying a past-due export. Missing delivery confirmation does not establish whether a manual post occurred. API availability, worker check-ins, automation policy, human approval and live publication are separate signals.
+
 ## Running multiple profiles
 
 Use **Profiles** to create or resume each brand. Select a different profile in each browser tab. Each tab keeps its own selection across reloads. A fresh tab defaults to the default workspace unless the browser copied an opener's session. The profile cards show queued, running, failed and interrupted jobs plus recent supervisor status.
@@ -53,11 +63,11 @@ Export `CLIPFLOW_WATERMARKS='{"default":"@YourHandle"}'` in the processing worke
 
 In a disposable backend copy with external credentials unset run `.venv/bin/python -m unittest discover -s tests -q`. Tests build local Alembic databases and synthetic assets. No private database, model download or existing storage is required. Expected failure-injection traces can appear in a passing run. Check the process exit code and final summary.
 
-In frontend/ use Node 26 as recorded in docs/runtime-versions.txt. Run `npm test`, `npm run lint`, `node_modules/.bin/tsc --noEmit --incremental false` and `npm run build`. Webpack and Turbopack use the same Tailwind PostCSS plugin. Both production builds check for compiled layout and navigation rules. The default production build uses Webpack. `npm run build:turbo` retains the Turbopack path for hosts that permit worker port binding. Node tests cover download policy, display helpers, per-tab selection and profile-specific media URLs. Browser workflows still need validation.
+In frontend/ use Node 26 as recorded in docs/runtime-versions.txt. Run `npm test`, `npm run lint`, `node_modules/.bin/tsc --noEmit --incremental false` and `npm run build`. Webpack and Turbopack use the same Tailwind PostCSS plugin. Both production builds check for compiled layout and navigation rules. The default production build uses Webpack. `npm run build:turbo` retains the Turbopack path for hosts that permit worker port binding. Node tests cover download policy, display helpers, per-tab selection and profile-specific media URLs. For an optional browser regression, run the frontend and uncredentialed API on loopback with two playable pending clips in the default profile and Chrome installed. With playwright-core 1.50.1 available via Node module resolution or NODE_PATH, run `node tests/workspace-smoke.mjs`. It checks all 13 screens at 1390 and 375 pixels, opens a specific clip, advances the queue and blocks browser writes.
 
 ## Internal handoff
 
-Against a disposable migrated database, `.venv/bin/python -m app.workers.autopilot_worker --once` previews one cycle. Execution requires explicit `--execute` and can change reviews and internal queue records. Each cycle processes up to the configured limit for review work and separately up to that limit for existing approved clips. A missing or expired rights record blocks automatic approval. Human approval never waives handoff checks. A queued record does not authorize posting. No external publisher is connected.
+Against a disposable migrated database, `.venv/bin/python -m app.workers.autopilot_worker --once` previews one cycle. Execution requires explicit `--execute` and can change reviews and internal queue records. Each cycle processes up to the configured limit for review work and separately up to that limit for existing approved clips. A missing or expired rights record blocks automatic approval. Human approval never waives handoff checks. A queued record does not authorize posting. External dispatch requires separate provider setup and authorization.
 
 The two original PDFs in docs/ stay local because the checkpoint materials include personal conversation references. The scope matrix travels with source. Keep private backups of those originals, SQLite and corresponding storage separately from Git.
 
@@ -78,7 +88,7 @@ Migration head is 0020. For existing installations, first back up the database a
   - **Semantic Segmentation & Dynamic Reframing:** Lightweight pure-Python **TextTiling** (`app/services/text_tiling.py`) topic-boundary chunking for long transcripts + deterministic fallback candidate generation + YouTube heatmap/chapter prompt grounding, paired with **scene-cut-aware dynamic 9:16 `smart_crop`** (OpenCV HSV shot-boundary detection, per-shot frontal/profile face tracking, identical-shot merging, and piecewise FFmpeg `crop` expressions).
   - **Multi-Platform Publishing Resilience:** Structured per-platform error classification (`app/services/provider_errors.py`) covering YouTube, Instagram Reels, Facebook Reels, Threads, and X error codes; bounded Meta/Threads container polling (`IN_PROGRESS` → `FINISHED`) and X video `STATUS` polling; caption-length preflight enforcement across all 6 platforms; and clickable canonical `release_url` links surfaced in Schedule & delivery journals.
 
-- **Sources & Inactivity Auto-Sourcing (`0019`):** Paste a single link, multiple comma-separated or line-separated links, or upload an `.xlsx` workbook (Columns A–D) with optional explicit direct YouTube retrieval rights (`youtube_approved=true`), rights attestation (`auto_rights=true`), and automatic clipping queue (`queue=true`). In **Discovery**, configure the inactivity auto-sourcing duration (default `3` days, range `1–30` days) to automatically discover fresh YouTube videos from previously registered creators/channels (via YouTube Data API when configured, or zero-API-key YouTube channel RSS + `yt-dlp` fallback), retrieve them, and queue clipping.
+- **Sources & Inactivity Auto-Sourcing (`0019`):** Paste a single link, multiple comma-separated or line-separated links, or upload an `.xlsx` workbook (Columns A–D) with optional explicit direct YouTube retrieval rights (`youtube_approved=true`) and automatic clipping queue (`queue=true`). In **Discovery**, configure the inactivity auto-sourcing duration (default `3` days, range `1–30` days) to automatically discover fresh YouTube videos from previously registered creators/channels (via YouTube Data API when configured, or zero-API-key YouTube channel RSS + `yt-dlp` fallback), retrieve them, and queue clipping.
 
 ## Optional YouTube metadata search
 

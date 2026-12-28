@@ -146,7 +146,8 @@ Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `do
 Full machine-readable contract: `docs/openapi.json`.
 
 - **Health, Workers, Alerts & Calibration (`/health`, `/api/v1/operations/*`)**
-  - `GET /health`, `GET /api/v1/operations/health` (includes live worker heartbeats & active alerts)
+  - `GET /health` checks API availability. `GET /api/v1/operations/health` reports degraded status for missed worker check-ins, unresolved alerts, past-due unverified exports or legacy permission grants. `worker_issues`, `overdue_exports` and `legacy_permission_video_ids` are computed at read time. `active_alert_count` describes the returned persistent alerts, which can be acknowledged independently. Acknowledging an alert cannot clear an underlying worker or permission issue.
+  - `GET /api/v1/profiles` includes per-workspace pending reviews, outstanding exports, next future export, most recent verified delivery timestamp, permission review count and nullable verified views. A scheduled plan with a verified event no longer counts as outstanding.
   - `GET /api/v1/operations/alerts`, `POST /api/v1/operations/alerts/{id}/acknowledge`
   - `GET /api/v1/operations/analytics`, `GET/POST /api/v1/operations/metrics/snapshots`, `GET /api/v1/operations/calibration`
   - `GET /api/v1/operations/inventory`, `PUT /api/v1/operations/settings`, `POST /api/v1/operations/activity`, `PUT /api/v1/operations/videos/{video_id}/pin`

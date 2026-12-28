@@ -1,6 +1,6 @@
 # Destination capabilities and release gates
 
-Provider references reviewed 23 December 2026. No developer project, OAuth grant, paid entitlement, platform quota, account or live post was tested. Every saved profile is local and disconnected. The only implemented delivery path is a user-initiated file export. A profile, calendar entry or successful download cannot establish a published post.
+Provider references reviewed 23 December 2026. No developer project, OAuth grant, paid entitlement, platform quota, account or live post was tested. Every saved profile is local and disconnected. The validated local delivery path is a user-initiated file export. Later adapter work is documented below. A profile, calendar entry or successful download cannot establish a published post.
 
 | Destination | Official reference | Release gate |
 |---|---|---|
@@ -66,8 +66,12 @@ The local Reels checks use the [Instagram publishing reference](https://www.post
 All five API-capable V1 destinations now have Keychain-backed, host-allowlisted `delivery_adapter.Adapter` implementations wired through `app/services/provider_registry.py` and `app/workers/delivery_worker.py`:
 
 - **YouTube Shorts** (`youtube_auth.py`, `youtube_delivery.py`, `youtube_metrics.py`): Desktop OAuth (S256 PKCE), resumable upload, lookup reconciliation and aggregate video metrics.
-- **Instagram Reels, Facebook Reels & Threads** (`meta_delivery.py`): Graph API / Threads API container & Reels upload-session flows, receipt lookup and insights reader. Instagram Reels and Threads enforce a public HTTPS media URL (`CLIPFLOW_META_MEDIA_BASE_URL` or explicit per-plan URL) and reject loopback/private hosts.
+- **Instagram Reels, Facebook Reels & Threads** (`meta_delivery.py`): Graph API / Threads API container & Reels upload-session flows, receipt lookup and insights reader. Instagram Reels and Threads enforce a public HTTPS media URL (`CLIPFLOW_META_MEDIA_BASE_URL`) and reject loopback/private hosts.
 - **X** (`x_delivery.py`): Chunked media upload (`INIT`/`APPEND`/`FINALIZE`/`STATUS`), v2 tweet creation, author-verified lookup reconciliation and public metrics reader.
 - **TikTok**: Strictly blocked from automated dispatch (`manual_export_only`).
 
-All live remote submissions remain disabled by default behind `CLIPFLOW_LIVE_PUBLISHING_ENABLED=0`. No real provider OAuth flow, live upload, post or billing action has been executed. Set `CLIPFLOW_LIVE_PUBLISHING_ENABLED=1`, supply provider credentials in `backend/.env` and connect accounts via the Accounts screen or `scripts.youtube_account` only when explicitly ready for controlled live testing.
+All live remote submissions remain disabled by default behind `CLIPFLOW_LIVE_PUBLISHING_ENABLED=0`. No real provider OAuth flow, live upload, post or billing action has been executed. Keep `GLOBAL_DRY_RUN=true` during local testing. It overrides the publishing switch. Any live trial requires separate owner authorization and a connected account.
+
+## Plan authorization · 28 December 2026
+
+Every existing and future calendar item defaults to manual export. An execution-enabled worker only considers due plans with unexpired automatic approval. It reconciles unresolved attempts separately. The account, connection revision, schedule, upload settings, metadata and media fingerprint must match the saved preview. A public link supplied by the owner remains a local report. See the [operator guide](DOCUMENTATION.md) for recovery steps.

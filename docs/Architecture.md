@@ -16,7 +16,9 @@ One local API process owns the managed child handles. Child startup uses an allo
 
 ## V2 editing and feedback
 
-Caption edits render to unique paths. After rendering, a short write transaction checks the source and active handoff again, allocates the next candidate version and stores a separate clip with its own QC. Consumers of the captions PUT must follow the returned clip ID. Smart crop refreshes the largest face within long shots and pans between estimates. It can select the wrong face in groups. Review each cut.
+Caption edits render to unique paths. After rendering, a short write transaction checks the source and active handoff again, allocates the next candidate version and stores a separate clip with its own QC. Consumers of the captions PUT must follow the returned clip ID. A trim creates a new interval for scoring and shifts retained captions to the new start. The editor deduplicates renders by source file attributes, version, watermark, script and settings. Smart crop uses relative lower-face motion when several faces are present, with a largest-face fallback. This visual heuristic can miss the speaker. Inspect the draft frame and adjust the crop manually if needed.
+
+The processing loop started from the dashboard samples disk, memory and load before admitting new jobs. It can reduce concurrency or pause admissions without interrupting active FFmpeg work. The scheduler still serializes claims and keeps one running job per profile.
 
 The delivery claim checks the prepared media against the nomination and saves its SHA-256 on the submitting event. Score calibration reads the score bound to the plan's handoff before the first attempt. Panel comparisons require the same platform, profile, clip, a pre-submission session and the fingerprint of the verified attempt. The retention baseline uses distinct clips, with only observations recorded before each later submission contributing to its estimate. No score weights change automatically.
 
@@ -41,7 +43,7 @@ The supervisor and standalone profile pools recheck admission at slot entry. Rev
 
 ## Database
 
-[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0022. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
+[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0023. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
 
 | Revisions | Tables and responsibility |
 |---|---|
@@ -63,10 +65,11 @@ The supervisor and standalone profile pools recheck admission at slot entry. Rev
 | 0020 | content_profiles supplies brand rules and worker admission status for each workspace. |
 | 0021 | publishing_handoffs retains withdrawn history. Partial unique indexes enforce one active handoff per clip and lifecycle. autopilot_events records a human return from queued to awaiting eligibility. |
 | 0022 | delivery_events.media_sha256 binds new submitting events to validated media. Existing rows stay null. |
+| 0023 | plan_decisions retains plan history and unique owner-reported post IDs. edit_lineage links derived cuts to a parent and root and deduplicates identical render requests. |
 
 ## HTTP surface
 
-[OpenAPI](openapi.json) lists all 111 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
+[OpenAPI](openapi.json) lists all 115 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
 
 | Group | Operations |
 |---|---|
@@ -114,7 +117,7 @@ PUT /api/v1/operator/policy/review requires the current paused policy timestamp.
 
 ### Delivery journal
 
-delivery_adapter exposes submit and lookup through an internal protocol. delivery_journal serializes claims with SQLite immediate transactions and rejects stale receipt events. The request identity is the existing unique destination and handoff plan. The provider call runs outside the claim transaction. Recovery uses lookup only. The workspace analytics query counts the most recent event per plan and keeps unavailable publication evidence null. See [provider gates](Provider-gates.md) for operating limits. This code has no live provider wiring.
+delivery_adapter exposes submit and lookup through an internal protocol. delivery_journal serializes claims with SQLite immediate transactions and rejects stale receipt events. The request identity is the existing unique destination and handoff plan. The provider call runs outside the claim transaction. Recovery uses lookup only. The workspace analytics query counts the most recent event per plan and keeps unavailable publication evidence null. See [provider gates](Provider-gates.md) for operating limits. Provider calls remain disabled by default. The latest plan decision determines eligibility. Old plans without decisions default to manual. A provider submission requires current approval of the exact media, metadata, account binding, time and settings. The claim rechecks this under the write lock. A reported post closes local work without creating a provider receipt.
 
 ### YouTube account and delivery boundary
 

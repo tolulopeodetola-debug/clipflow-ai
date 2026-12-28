@@ -478,10 +478,12 @@ def render_clip(
     source_path = video_matches[0]
 
     # Generate word-timed ASS captions before rendering.
+    profile_cfg = workspace_profile_settings(video_id)
     caption_result = create_caption_file(
         video_id=video_id,
         candidate_id=candidate_id,
         platform=platform,
+        caption_style=profile_cfg.get("caption_style", "bold_yellow"),
     )
 
     caption_path = Path(caption_result["caption_file"])
@@ -502,7 +504,6 @@ def render_clip(
 
     temporary_output_path.unlink(missing_ok=True)
 
-    profile_cfg = workspace_profile_settings(video_id)
     watermark = workspace_watermark(video_id)
     env_framing = os.getenv("CLIPFLOW_FRAMING_MODE", "").strip().lower()
     effective_framing = (

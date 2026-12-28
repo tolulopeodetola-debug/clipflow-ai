@@ -113,7 +113,7 @@ def build_caption_text(group, active_index, profile):
     """
     Build ASS caption text using pixel-aware line breaks.
 
-    The active word is yellow.
+    By default the active word is yellow.
     All other words are white.
     """
     layout = wrap_caption_group(group, profile)
@@ -129,9 +129,10 @@ def build_caption_text(group, active_index, profile):
             word = group[word_index]
             text = escape_ass_text(word["text"])
 
-            if word_index == active_index:
+            if word_index == active_index and profile.get("highlight", "00FFFF"):
+                color = profile.get("highlight", "00FFFF")
                 text = (
-                    r"{\c&H00FFFF&}"
+                    r"{\c&H" + color + "&}"
                     + text
                     + r"{\c&HFFFFFF&}"
                 )
@@ -154,6 +155,7 @@ def create_caption_file(
     video_id: str,
     candidate_id: str,
     platform: str = "vertical",
+    caption_style: str = "bold_yellow",
 ):
     try:
         video_id = str(uuid.UUID(video_id))
@@ -169,7 +171,13 @@ def create_caption_file(
             detail=f"Unsupported caption profile: {platform}",
         )
 
-    profile = PLATFORM_PROFILES[platform]
+    profile = PLATFORM_PROFILES[platform].copy()
+    if caption_style == "neon_cyan":
+        profile["highlight"] = "FFFF00"
+    elif caption_style in ("clean_white", "minimal_lower"):
+        profile["highlight"] = None
+        if caption_style == "minimal_lower":
+            profile.update(font_size=58, margin_vertical=440, outline=3)
 
     transcript_path = TRANSCRIPT_DIR / f"{video_id}.json"
     candidate_path = CANDIDATE_DIR / f"{video_id}.json"

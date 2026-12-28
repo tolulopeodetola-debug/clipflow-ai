@@ -22,6 +22,12 @@ class CaptionServiceTests(unittest.TestCase):
             for index, word in enumerate(words)
         ]
 
+    def test_profile_color_is_local(self):
+        group = self.make_group(["Hello"])
+        self.assertIn("FFFF00", build_caption_text(group, 0, dict(self.profile, highlight="FFFF00"))[0])
+        self.assertEqual("Hello", build_caption_text(group, 0, dict(self.profile, highlight=None))[0])
+        self.assertIn("00FFFF", build_caption_text(group, 0, self.profile)[0])
+
     def test_short_caption_stays_on_one_line(self):
         group = self.make_group(["I", "am", "fine"])
 

@@ -93,6 +93,41 @@ class RobustnessUpgradeTests(unittest.TestCase):
         self.assertEqual(out_sc["framing_mode"], "smart_crop")
         self.assertTrue(Path(out_sc["clip_path"]).is_file())
 
+    def test_forecast_requires_distinct_clips_and_earlier_measurements(self):
+        from app.services.editorial_learning import forecast
+        samples = [("Shorts","60s+",i*2,i*2+1,str(i),60) for i in range(8)]
+        self.assertEqual(forecast(samples)[0]["error"], 0)
+        self.assertFalse(forecast(samples[:-1]*2))
+        self.assertFalse(forecast([(a,b,c,90,d,e) for a,b,c,_,d,e in samples]))
+        self.assertFalse(forecast(samples[:5]+[("Other",*s[1:]) for s in samples[5:]]))
+
+    def test_editorial_patterns_and_local_options(self):
+        from app.services.editorial_learning import review_patterns
+        from app.services.editorial_checks import hook_options
+        from app.models import ReviewDecision
+        from fastapi import HTTPException
+        row = self.clips[0]
+        self.db.add(ReviewDecision(clip_asset_id=row.id, decision="rejected", previous_status="pending_review",
+            reviewer_type="human", reviewer_identifier="owner", reason="[Slow start] private note"))
+        self.db.commit()
+        self.assertFalse(review_patterns(self.db, self.workspace_id)[0]["active"])
+        self.assertEqual(review_patterns(self.db, "unknown"), [])
+        with patch("app.services.editorial_checks.local_json_chat") as mock:
+            mock.return_value = {"content":'{"hooks":["First?","Second"]}'}
+            self.assertEqual(hook_options(self.db, self.workspace_id, row.id)["hooks"][1], "Second")
+            self.assertNotIn("private note",str(mock.call_args))
+            mock.return_value = {"content":'{"hooks":["same","SAME"]}'}
+            with self.assertRaises(HTTPException):
+                hook_options(self.db, self.workspace_id, row.id)
+
+    def test_motion_is_smoothed_only_inside_a_shot(self):
+        with patch.object(clip_renderer, "detect_scene_cuts", return_value=[6.0]), \
+             patch.object(clip_renderer, "detect_speaker_center_ratio", side_effect=[.2,.55,.8]):
+            path = clip_renderer.detect_dynamic_crop_segments(Path("video.mp4"), 0, 9)
+        self.assertTrue(path[1]["pan"])
+        self.assertFalse(path[2].get("pan"))
+        self.assertIn("t-3.000", clip_renderer.build_dynamic_crop_x_expression(path))
+
     def test_caption_quick_edit_and_rerender_api(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         storage = root / "storage"
@@ -144,10 +179,15 @@ class RobustnessUpgradeTests(unittest.TestCase):
             self.assertEqual(res_get.status_code, 200, res_get.text)
             self.assertEqual(res_get.json()["events"][0]["text"], "Misheard wurd here")
 
+            path = CLIPS_BASE + f"{clip.id}/captions"
+            self.assertEqual(self.api.get(path, headers={"X-ClipFlow-Profile":"absent"}).status_code, 404)
+            self.assertEqual(self.api.put(path, json={"expected_version":3}).status_code, 409)
+            self.assertEqual(self.api.put(path, json={"edits":[
+                {"index":0, "text":"Test", "start_cs":200, "end_cs":150}]}).status_code, 422)
             res_put = self.api.put(
                 CLIPS_BASE + f"{clip.id}/captions",
                 json={
-                    "edits": [{"index": 0, "text": "Fixed word here"}],
+                    "edits": [{"index": 0, "text": "Fixed word here", "start_cs": 145, "end_cs": 410}],
                     "framing_mode": "blur_fill",
                     "normalize_audio": True,
                 },
@@ -159,7 +199,12 @@ class RobustnessUpgradeTests(unittest.TestCase):
             self.assertEqual(body["framing_mode"], "blur_fill")
             self.assertEqual(body["quality_status"], "passed", self.db.get(ClipAsset, clip.id).quality_report)
 
-            res_after = self.api.get(CLIPS_BASE + f"{clip.id}/captions").json()
+            self.assertNotEqual(body["clip_id"], clip.id)
+            self.assertEqual(self.api.get(path).json(), res_get.json())
+            fresh = self.db.get(ClipAsset, body["clip_id"])
+            self.assertEqual(fresh.review_status, "pending_review")
+            res_after = self.api.get(CLIPS_BASE + f"{fresh.id}/captions").json()
+            self.assertEqual(res_after["events"][0]["start"], "0:00:01.45")
             self.assertEqual(res_after["events"][0]["text"], "Fixed word here")
 
     def test_worker_heartbeats_alerts_and_supervisor_pass(self):
@@ -319,8 +364,25 @@ class RobustnessUpgradeTests(unittest.TestCase):
         self.assertGreater(cal["views_correlation"], 0.9)
         self.assertGreater(cal["retention_correlation"], 0.95)
         self.assertEqual(len(cal["tiers"]), 3)
-        # A score generated after the observation cannot predict that observation.
-        base_score.created_at = now
+        # A late score predating the snapshot is still post-publication.
+        from app.models import PanelSession, DeliveryEvent
+        from app.services.analytics_feedback import editorial_feedback
+        event = self.db.scalar(select(DeliveryEvent).where(
+            DeliveryEvent.plan_id == plan.id, DeliveryEvent.state == "submitting"))
+        event.media_sha256 = "a" * 64
+        panel = PanelSession(workspace_id=self.workspace_id, clip_asset_id=cid, platform="YouTube Shorts",
+                             created_at=now - timedelta(days=1), summary="fixture", verdict="nominated",
+                             average_score=77, media_sha256="b" * 64)
+        self.db.add(panel)
+        self.db.commit()
+        self.assertEqual(editorial_feedback(self.db, self.workspace_id)["panels"], [])
+        panel.media_sha256 = event.media_sha256
+        self.db.commit()
+        self.assertEqual(editorial_feedback(self.db, self.workspace_id)["panels"][0]["samples"], 1)
+        panel.created_at = now - timedelta(hours=1)
+        self.db.commit()
+        self.assertEqual(editorial_feedback(self.db, self.workspace_id)["panels"], [])
+        base_score.created_at = now - timedelta(hours=1)
         self.db.commit()
         after = self.api.get(OPS_BASE + "calibration").json()
         self.assertEqual(after["sample_posts"], 2)

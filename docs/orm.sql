@@ -376,6 +376,7 @@ CREATE TABLE delivery_events (
 	state VARCHAR(24) NOT NULL, 
 	recorded_at DATETIME NOT NULL, 
 	retry_after DATETIME, 
+	media_sha256 VARCHAR(64),
 	remote_id VARCHAR(200), 
 	PRIMARY KEY (id), 
 	CONSTRAINT uq_delivery_sequence UNIQUE (plan_id, sequence), 

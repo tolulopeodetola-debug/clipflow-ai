@@ -30,18 +30,18 @@ def locked_plan(db, workspace, plan_id):
     return plan
 
 
-def _append(db, plan_id, previous, state, now, retry_after=None, remote_id=None):
+def _append(db, plan_id, previous, state, now, retry_after=None, remote_id=None, *, media_sha256=None):
     attempt = previous.attempt if previous else 0
     event = DeliveryEvent(plan_id=plan_id, sequence=previous.sequence + 1 if previous else 1,
                           attempt=attempt + int(state == "submitting"), state=state,
-                          recorded_at=now, retry_after=retry_after, remote_id=remote_id)
+                          recorded_at=now, media_sha256=media_sha256, retry_after=retry_after, remote_id=remote_id)
     db.add(event)
     db.flush()
     return dict(event_id=event.id, request_id=plan_id, attempt=event.attempt, state=state,
                 retry_after=retry_after, remote_id=remote_id)
 
 
-def claim(factory, workspace, plan_id, authorize):
+def claim(factory, workspace, plan_id, authorize, *, prepared_digest=None):
     """Commit before submission. An interrupted claim requires read-only reconciliation."""
     with factory.begin() as db:
         plan = locked_plan(db, workspace, plan_id)
@@ -66,9 +66,11 @@ def claim(factory, workspace, plan_id, authorize):
         from app.services.test_crowd_service import require_nomination
         handoff = db.get(PublishingHandoff, plan.handoff_id)
         path = validate_handoff(db, workspace, handoff, when)
-        require_nomination(db, workspace, handoff.clip_asset_id,
-                           db.get(Destination, plan.destination_id).platform, path)
-        return _append(db, plan_id, prior, "submitting", now)
+        digest = require_nomination(db, workspace, handoff.clip_asset_id,
+                                    db.get(Destination, plan.destination_id).platform, path)
+        if prepared_digest is not None and digest != prepared_digest:
+            raise DeliveryBlocked("Prepared media differs from the nominated render.")
+        return _append(db, plan_id, prior, "submitting", now, media_sha256=digest)
 
 
 def record(factory, workspace, plan_id, expected_event, outcome, *, remote_id=None, wait_seconds=0):

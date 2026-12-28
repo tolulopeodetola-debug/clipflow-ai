@@ -19,4 +19,5 @@ class DeliveryEvent(Base):
     state: Mapped[str] = mapped_column(String(24))
     recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     retry_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    media_sha256: Mapped[str | None] = mapped_column(String(64))
     remote_id: Mapped[str | None] = mapped_column(String(200))

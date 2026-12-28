@@ -96,6 +96,40 @@ class ClipIdentityTests(unittest.TestCase):
         self.assertNotIn(self.b.title, str(page))
         self.assertNotIn(self.b.id, str(page))
         self.assertTrue(duplicate_gate(self.db, self.a, self.ws, automated=True))
+        from app.models import SourceEntry
+        from app.services.editorial_learning import repeat_profile_count
+        row = self.db.execute(query).one()
+        self.assertEqual(repeat_profile_count(self.db, self.ws, row), 0)
+        for source in (row[3], video):
+            self.db.add(SourceEntry(workspace_id=source.workspace_id, video_id=source.id,
+                method="upload", identity="sha256:"+"a"*64, batch_id="fixture", row_number=1,
+                status="registered", detail="local fixture"))
+        self.db.commit()
+        self.assertEqual(repeat_profile_count(self.db, self.ws, row), 1)
+        candidate.start_seconds += 90
+        candidate.end_seconds += 90
+        self.db.commit()
+        self.assertEqual(repeat_profile_count(self.db, self.ws, row), 0)
+
+    def test_three_rejections_and_reopening_adjust_preferences(self):
+        from app.services.editorial_learning import review_patterns
+        another = ClipAsset(candidate_id=self.a.candidate_id, version=7, title="Third",
+            clip_path="fixture/third.mp4", duration_seconds=23, file_size_bytes=12, quality_status="passed")
+        self.db.add(another)
+        self.db.flush()
+        for clip in (self.a,self.b,another):
+            self.db.add(ReviewDecision(clip_asset_id=clip.id, decision="rejected",
+                previous_status="pending_review", reviewer_type="human", reviewer_identifier="owner",
+                reason="[Weak ending] [Weak ending] private text"))
+        self.db.commit()
+        pattern = review_patterns(self.db, self.ws)[0]
+        self.assertEqual(pattern["count"], 3)
+        self.assertTrue(pattern["active"])
+        self.assertNotIn("private text", str(pattern))
+        self.db.add(ReviewDecision(clip_asset_id=another.id,decision="reopened",previous_status="rejected",
+            reviewer_type="human",reviewer_identifier="owner",reason="Check again"))
+        self.db.commit()
+        self.assertFalse(review_patterns(self.db, self.ws)[0]["active"])
 
     def test_schedule_can_reach_approval_21(self):
         for version in range(2, 23):

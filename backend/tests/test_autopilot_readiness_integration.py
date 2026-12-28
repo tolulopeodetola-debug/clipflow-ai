@@ -942,7 +942,17 @@ class TestAutopilotReadinessIntegration(unittest.TestCase):
         provider = Mock()
         provider.submit.side_effect = TimeoutError("Synthetic ambiguity")
         authorize = lambda db, plan: True
+        provider.upload.digest = "0" * 64
+        with self.assertRaises(DeliveryBlocked):
+            submit(*args,provider,authorize)
+        provider.submit.assert_not_called()
+        provider.upload = None
         self.assertEqual(submit(*args,provider,authorize)["state"],"unknown")
+        from app.models import DeliveryEvent
+        with args[0]() as db:
+            event = db.scalar(select(DeliveryEvent).where(DeliveryEvent.plan_id==args[2],
+                                                        DeliveryEvent.state=="submitting"))
+            self.assertEqual(len(event.media_sha256),64)
         with self.assertRaises(DeliveryBlocked):
             submit(*args,provider,authorize)
         plan, destination, _ = provider.submit.call_args.args

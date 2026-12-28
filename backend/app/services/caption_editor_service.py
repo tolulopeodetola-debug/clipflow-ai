@@ -1,15 +1,14 @@
 """Editable ASS caption inspection and safe re-rendering with QC revalidation.
 
-Preserves immutable handoff provenance: clips with an existing PublishingHandoff
-cannot be mutated in place.
+Each edit creates a new reviewable asset and preserves the original.
 """
-from datetime import datetime, timezone
+from uuid import uuid4
 from pathlib import Path
 import re
 import subprocess
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 
 from app.models import Candidate, ClipAsset, ProcessingJob, PublishingHandoff, Video
 from app.services.clip_renderer import (
@@ -54,12 +53,14 @@ def _sanitize_plain_text(text: str) -> str:
 
 
 def _load_clip_context(db, clip_id: str):
+    from app.services.profile_context import active_workspace_filter_id
+    workspace = active_workspace_filter_id(db)
     row = db.execute(
         select(ClipAsset, Candidate, ProcessingJob, Video)
         .join(Candidate, Candidate.id == ClipAsset.candidate_id)
         .join(ProcessingJob, ProcessingJob.id == Candidate.processing_job_id)
         .join(Video, Video.id == ProcessingJob.video_id)
-        .where(ClipAsset.id == clip_id)
+        .where(ClipAsset.id == clip_id, Video.workspace_id == workspace if workspace else True)
     ).first()
     if not row:
         raise HTTPException(404, "Clip not found.")
@@ -113,11 +114,16 @@ def _rewrite_dialogue_text(original_raw: str, new_plain: str) -> str:
     return f"{leading}{safe}"
 
 
+def ass_time(cs):
+    return f"{cs//360000}:{(cs//6000)%60:02}:{(cs//100)%60:02}.{cs%100:02}"
+
+
 def update_captions_and_rerender(
     db,
     clip_id: str,
     *,
     edits: list[dict],
+    expected_version: int | None = None,
     framing_mode: str = "pad",
     normalize_audio: bool = False,
     upload_dir: Path | None = None,
@@ -126,6 +132,9 @@ def update_captions_and_rerender(
         raise HTTPException(422, f"Unsupported framing_mode: {framing_mode}")
     clip, candidate, job, video = _load_clip_context(db, clip_id)
 
+    if expected_version is not None and expected_version != clip.version:
+        raise HTTPException(409, "Reload the selected version before editing.")
+    before = clip.updated_at, clip.caption_path, clip.clip_path, video.stored_filename
     has_handoff = db.scalar(
         select(PublishingHandoff.id).where(PublishingHandoff.withdrawn_at.is_(None), PublishingHandoff.clip_asset_id == clip.id)
     )
@@ -142,11 +151,14 @@ def update_captions_and_rerender(
         raise HTTPException(404, "Caption file is unavailable on disk.")
 
     u_dir = upload_dir or UPLOAD_DIR
-    source_path = (u_dir / video.stored_filename).resolve()
-    if not source_path.is_file() or source_path.is_symlink():
+    source_path = u_dir / video.stored_filename
+    if (not source_path.is_file() or source_path.is_symlink()
+            or source_path.resolve().parent != u_dir.resolve()):
         raise HTTPException(404, "Original source video is unavailable for re-rendering.")
 
-    edit_map = {int(item["index"]): _sanitize_plain_text(item["text"]) for item in edits}
+    edit_map = {item["index"]: item for item in edits}
+    if len(edit_map) != len(edits):
+        raise HTTPException(422, "Edit each caption only once.")
     lines = ass_path.read_text(encoding="utf-8").splitlines()
     new_lines = []
     dialogue_idx = 0
@@ -157,9 +169,17 @@ def update_captions_and_rerender(
             new_lines.append(line)
             continue
         if dialogue_idx in edit_map:
-            rebuilt = _rewrite_dialogue_text(m.group(10), edit_map[dialogue_idx])
-            prefix = m.group(1) + ",".join(m.group(i) for i in range(2, 10)) + ","
-            new_lines.append(f"{prefix}{rebuilt}")
+            item = edit_map[dialogue_idx]
+            fields = list(m.groups())
+            start_cs, end_cs = item.get("start_cs"), item.get("end_cs")
+            if start_cs is not None or end_cs is not None:
+                if (start_cs is None or end_cs is None or start_cs < 0 or start_cs >= end_cs
+                        or end_cs > round(100 * (candidate.end_seconds - candidate.start_seconds))):
+                    raise HTTPException(422, "Caption time must fit inside the clip.")
+                fields[1:3] = [ass_time(start_cs), ass_time(end_cs)]
+            if item["text"] != _strip_ass_tags(m.group(10)):
+                fields[-1] = _rewrite_dialogue_text(m.group(10), _sanitize_plain_text(item["text"]))
+            new_lines.append(fields[0] + ",".join(fields[1:]))
             applied += 1
         else:
             new_lines.append(line)
@@ -168,12 +188,13 @@ def update_captions_and_rerender(
     if edit_map and applied != len(edit_map):
         raise HTTPException(422, "One or more caption event indices were out of range.")
 
-    next_version = (clip.version or 1) + 1
+    # Independent output paths keep two simultaneous edits from overwriting each other.
+    token = uuid4().hex
     out_dir = _safe_storage_file(clip.clip_path).parent
     out_dir.mkdir(parents=True, exist_ok=True)
-    new_ass_path = out_dir / f"{candidate.source_candidate_id}_v{next_version}.ass"
-    new_mp4_path = out_dir / f"{candidate.source_candidate_id}_v{next_version}.mp4"
-    tmp_mp4_path = out_dir / f"{candidate.source_candidate_id}_v{next_version}_tmp.mp4"
+    new_ass_path = out_dir / f"{token}.ass"
+    new_mp4_path = out_dir / f"{token}.mp4"
+    tmp_mp4_path = out_dir / f"{token}_tmp.mp4"
 
     new_ass_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
 
@@ -182,7 +203,8 @@ def update_captions_and_rerender(
     if duration <= 0:
         raise HTTPException(422, "Invalid candidate duration.")
 
-    watermark = workspace_watermark(video.id)
+    watermark = workspace_watermark(video.id, db=db)
+    db.rollback()
     filter_args = build_render_filter_args(
         source_path=source_path,
         start=start,
@@ -215,23 +237,32 @@ def update_captions_and_rerender(
     proc = subprocess.run(command, capture_output=True, text=True, timeout=600)
     if proc.returncode != 0 or not tmp_mp4_path.is_file() or tmp_mp4_path.stat().st_size == 0:
         tmp_mp4_path.unlink(missing_ok=True)
-        raise HTTPException(422, f"Re-render failed: {proc.stderr[-1500:]}")
+        raise HTTPException(422, "Rendering failed. Check the source and selected framing.")
 
     tmp_mp4_path.replace(new_mp4_path)
     qc = run_quality_control(new_mp4_path, caption_path=new_ass_path)
 
-    clip.clip_path = str(new_mp4_path.relative_to(BACKEND_DIR.resolve()))
-    clip.caption_path = str(new_ass_path.relative_to(BACKEND_DIR.resolve()))
-    clip.file_size_bytes = new_mp4_path.stat().st_size
-    clip.version = next_version
-    clip.quality_status = qc["status"]
-    clip.quality_report = qc
-    clip.updated_at = datetime.now(timezone.utc)
+    # Preserve the source decision, score, and media. New media needs its own review.
+    db.execute(text("BEGIN IMMEDIATE"))
+    original, candidate, job, video = _load_clip_context(db, clip_id)
+    if (before != (original.updated_at, original.caption_path, original.clip_path, video.stored_filename)
+            or db.scalar(select(PublishingHandoff.id).where(
+                PublishingHandoff.clip_asset_id == clip_id, PublishingHandoff.withdrawn_at.is_(None)))):
+        raise HTTPException(409, "The source changed during rendering. Reload before editing.")
+    version = db.scalar(select(func.max(ClipAsset.version)).where(ClipAsset.candidate_id == candidate.id)) + 1
+    clip = ClipAsset(candidate_id=candidate.id, version=version, title=original.title,
+                     description=original.description, hashtags=original.hashtags,
+                     clip_path=str(new_mp4_path.relative_to(BACKEND_DIR.resolve())),
+                     caption_path=str(new_ass_path.relative_to(BACKEND_DIR.resolve())),
+                     duration_seconds=duration, file_size_bytes=new_mp4_path.stat().st_size,
+                     review_status="not_ready" if qc["status"] == "failed" else "pending_review",
+                     quality_status=qc["status"], quality_report=qc)
     db.add(clip)
     db.flush()
 
     return {
         "clip_id": clip.id,
+        "original_clip_id": clip_id,
         "version": clip.version,
         "framing_mode": framing_mode,
         "normalize_audio": normalize_audio,

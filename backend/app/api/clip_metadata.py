@@ -67,10 +67,13 @@ class CaptionLineEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     index: int = Field(ge=0, strict=True)
     text: str = Field(min_length=1, max_length=300)
+    start_cs: int | None = Field(default=None, ge=0, strict=True)
+    end_cs: int | None = Field(default=None, gt=0, strict=True)
 
 
 class CaptionRerenderRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    expected_version: int | None = Field(default=None, ge=1, strict=True)
     edits: list[CaptionLineEdit] = Field(default_factory=list, max_length=500)
     framing_mode: Literal["pad", "blur_fill", "smart_crop"] = "pad"
     normalize_audio: StrictBool = False
@@ -90,6 +93,7 @@ def edit_clip_captions(
     result = update_captions_and_rerender(
         db,
         clip_id,
+        expected_version=request.expected_version,
         edits=[item.model_dump() for item in request.edits],
         framing_mode=request.framing_mode,
         normalize_audio=request.normalize_audio,

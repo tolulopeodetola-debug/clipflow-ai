@@ -1545,6 +1545,47 @@
         }
       }
     },
+    "/api/v1/clips/{clip_id}/hook-options": {
+      "post": {
+        "tags": [
+          "Clip Library"
+        ],
+        "summary": "Hook Options",
+        "operationId": "hook_options_api_v1_clips__clip_id__hook_options_post",
+        "parameters": [
+          {
+            "name": "clip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Clip Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/clips/{clip_id}/approve": {
       "post": {
         "tags": [
@@ -5306,6 +5347,30 @@
             "maxLength": 300,
             "minLength": 1,
             "title": "Text"
+          },
+          "start_cs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Cs"
+          },
+          "end_cs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Cs"
           }
         },
         "additionalProperties": false,
@@ -5318,6 +5383,18 @@
       },
       "CaptionRerenderRequest": {
         "properties": {
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
+          },
           "edits": {
             "items": {
               "$ref": "#/components/schemas/CaptionLineEdit"

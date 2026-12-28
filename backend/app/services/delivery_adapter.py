@@ -35,7 +35,8 @@ def submit(factory, workspace, plan_id, adapter: Adapter, authorize):
         target.update(destination=plan.destination_id, handoff=plan.handoff_id)
         return authorize(db, plan)
 
-    event = claim(factory, workspace, plan_id, check)
+    event = claim(factory, workspace, plan_id, check,
+                  prepared_digest=getattr(getattr(adapter, "upload", None), "digest", None))
     try:
         receipt = adapter.submit(plan_id, target["destination"], target["handoff"])
     except (OSError, TimeoutError):

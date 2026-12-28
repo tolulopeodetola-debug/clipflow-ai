@@ -583,7 +583,7 @@ def require_nomination(db, workspace, clip_id, platform, path):
         and session.human_override_at is not None
     )
     if owner_override_nominated:
-        return
+        return session.media_sha256
     if session.verdict != "nominated":
         raise DeliveryBlocked("A current local vision nomination for this platform is required.")
     votes = db.scalars(
@@ -594,3 +594,4 @@ def require_nomination(db, workspace, clip_id, platform, path):
     ).all()
     if not _vision_winner(session, votes):
         raise DeliveryBlocked("Panel quorum, threshold or media fingerprint failed.")
+    return session.media_sha256

@@ -289,7 +289,13 @@ def detect_dynamic_crop_segments(
 ) -> list[dict]:
     """Build per-shot 9:16 crop center segments across detected scene boundaries."""
     cuts = detect_scene_cuts(source_path, start, duration)
-    bounds = [0.0] + cuts + [round(duration, 3)]
+    # Refresh the face position in longer takes. Keep scene changes instantaneous.
+    from math import ceil
+    boundaries = [0.0] + cuts + [round(duration, 3)]
+    bounds = [0.0]
+    for left, right in zip(boundaries, boundaries[1:]):
+        windows = min(12, max(1, ceil((right-left) / 3)))
+        bounds.extend(left + (right-left)*i/windows for i in range(1, windows+1))
     raw_segments: list[dict] = []
     last_known_center: float | None = None
 
@@ -325,7 +331,11 @@ def detect_dynamic_crop_segments(
             "center_x": running,
         })
 
-    return merge_similar_crop_segments(filled)
+    segments = merge_similar_crop_segments(filled)
+    for segment in segments[1:]:
+        if not any(abs(segment["start"] - cut) < .002 for cut in cuts):
+            segment["pan"] = True
+    return segments
 
 
 def build_dynamic_crop_x_expression(segments: list[dict]) -> str:
@@ -336,10 +346,19 @@ def build_dynamic_crop_x_expression(segments: list[dict]) -> str:
         cx = float(segments[0]["center_x"])
         return f"max(0,min(iw-ow,trunc(iw*{cx:.4f}-ow/2)))"
 
-    # Build nested piecewise-constant expression: if(lt(t,e0),cx0,if(lt(t,e1),cx1,...))
-    expr = f"{float(segments[-1]['center_x']):.4f}"
-    for seg in reversed(segments[:-1]):
-        expr = f"if(lt(t,{float(seg['end']):.3f}),{float(seg['center_x']):.4f},{expr})"
+    # Ease across adjacent tracking windows without interpolating across cuts.
+    expressions = []
+    for i, segment in enumerate(segments):
+        center = float(segment["center_x"])
+        if i and segment.get("pan"):
+            previous = float(segments[i-1]["center_x"])
+            span = max(.01, min(.65, segment["end"] - segment["start"]))
+            expressions.append(f"({previous:.4f}+({center-previous:.4f})*min(1,(t-{segment['start']:.3f})/{span:.3f}))")
+        else:
+            expressions.append(f"{center:.4f}")
+    expr = expressions[-1]
+    for seg, center in reversed(list(zip(segments[:-1], expressions[:-1]))):
+        expr = f"if(lt(t,{float(seg['end']):.3f}),{center},{expr})"
     return f"max(0,min(iw-ow,trunc(iw*({expr})-ow/2)))"
 
 

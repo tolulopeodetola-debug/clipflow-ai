@@ -54,7 +54,9 @@ def _profile_clipping_rules(video_id: str) -> dict:
             )
             if profile is None:
                 return {}
+            from app.services.editorial_learning import review_patterns
             return {
+                "review_hints": [p["hint"] for p in review_patterns(db, profile.workspace_id) if p["active"]],
                 "niche": profile.niche,
                 "category": profile.category,
                 "min_clip_seconds": int(profile.min_clip_seconds),
@@ -184,6 +186,8 @@ def detect_moments(video_id: str):
             f"- Editorial Selection Criteria: {rules.get('selection_criteria') or 'Prioritize high-retention moments.'}\n"
         )
 
+    if rules.get("review_hints"):
+        niche_block += "Recent editorial preferences: " + " ".join(rules["review_hints"]) + "\n"
     signals = load_video_signals(video_id)
     chapters = signals.get("chapters") or []
     heatmap_peaks = signals.get("heatmap_peaks") or []

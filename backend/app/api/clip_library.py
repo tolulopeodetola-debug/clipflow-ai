@@ -286,3 +286,9 @@ def editorial_checks(clip_id: UUID, db: Session = Depends(get_db)):
 def story_comparison(clip_id: UUID, db: Session = Depends(get_db)):
     from app.services.editorial_checks import compare_stories
     return compare_stories(db, resolve_scoring_workspace(db), str(clip_id))
+
+
+@router.post("/clips/{clip_id}/hook-options")
+def hook_options(clip_id: UUID, db: Session = Depends(get_db)):
+    from app.services.editorial_checks import hook_options as generate
+    return generate(db, resolve_scoring_workspace(db), str(clip_id))

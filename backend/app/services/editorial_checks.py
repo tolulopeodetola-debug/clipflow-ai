@@ -21,7 +21,7 @@ def seconds(value):
 
 
 def caption_check(events, duration):
-    fast, invalid, opening = 0, 0, []
+    phrases, invalid, opening = [], 0, []
     for cue in events:
         try:
             start, end = seconds(cue["start"]), seconds(cue["end"])
@@ -31,10 +31,14 @@ def caption_check(events, duration):
             invalid += 1
             continue
         text = cue["text"].strip()
-        fast += int(len(text)/(end-start) > 20)
+        if phrases and phrases[-1][0] == text and abs(phrases[-1][2]-start) <= .01001:
+            phrases[-1] = (text, phrases[-1][1], end)
+        else:
+            phrases.append((text, start, end))
         if start < 3 and text and (not opening or opening[-1] != text):
             opening.append(text)
-    return {"lines": len(events), "fast": fast, "invalid": invalid, "opening": " ".join(opening)[:240]}
+    fast = sum(len(line)*100 > 20*round((end-start)*100) for line,start,end in phrases)
+    return {"lines": len(phrases), "fast": fast, "invalid": invalid, "opening": " ".join(opening)[:240]}
 
 
 def diagnostics(db, workspace, identifier):

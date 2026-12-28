@@ -135,6 +135,42 @@ class RobustnessUpgradeTests(unittest.TestCase):
             with self.assertRaises(HTTPException):
                 hook_options(self.db, self.workspace_id, row.id)
 
+    def test_role_calibration_requires_distinct_renders_and_variation(self):
+        from app.services.analytics_feedback import _comparison
+        samples = {n: [(10*n, 5*n)] * 4 for n in range(4)}
+        self.assertEqual(_comparison(samples),dict(samples=4,correlation=None))
+        samples[4] = [(40,20)]
+        self.assertEqual(_comparison(samples),dict(samples=5,correlation=1.0))
+        self.assertIsNone(_comparison({n:[(5,n)] for n in range(10)})["correlation"])
+
+    def test_word_highlights_do_not_inflate_reading_speed(self):
+        from app.services.editorial_checks import caption_check
+        events = [dict(text="This is a short line", start="0:00:00.00",end="0:00:00.40"),
+                  dict(text="This is a short line", start="0:00:00.40",end="0:00:01.00")]
+        report = caption_check(events, 1)
+        self.assertEqual((report["lines"],report["fast"]),(1,0))
+        raw = r"{\c&H00FFFF&}Old{\c&HFFFFFF&}\Nline"
+        self.assertEqual(caption_editor_service._rewrite_dialogue_text(raw,"New line"),raw.replace("Old","New"))
+
+    def test_audio_hints_and_source_word_confidence(self):
+        from types import SimpleNamespace
+        import numpy as np
+        samples = np.concatenate([np.zeros(8000),np.full(8000,500.),np.zeros(4000)])
+        bars,gaps = caption_editor_service.audio_hints(samples)
+        self.assertEqual(gaps,[dict(start=0,end=100)])
+        self.assertEqual(len(bars),160)
+        self.assertEqual(caption_editor_service.audio_hints(np.array([])),([],[]))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root/"transcripts").mkdir()
+        cut = SimpleNamespace(start_seconds=5,end_seconds=8)
+        with patch.object(caption_editor_service,"STORAGE_DIR",root):
+            self.assertIsNone(caption_editor_service.uncertain_words("test",cut))
+            (root/"transcripts/test.json").write_text(json.dumps(dict(video_id="test",words=[
+                dict(text="outside",start=4,probability=.1),dict(text="check",start=6.5,probability=.35),
+                dict(text="fine",start=7,probability=.95)])))
+            self.assertEqual(caption_editor_service.uncertain_words("test",cut),
+                [dict(text="check",start=150,probability=.35)])
+
     def test_motion_is_smoothed_only_inside_a_shot(self):
         with patch.object(clip_renderer, "detect_scene_cuts", return_value=[6.0]), \
              patch.object(clip_renderer, "detect_speaker_center_ratio", side_effect=[.2,.55,.8]):
@@ -266,6 +302,8 @@ class RobustnessUpgradeTests(unittest.TestCase):
         faces=[(0,0,110,110),(135,0,80,80)]
         self.assertEqual(clip_renderer.speaking_face(still,[still]*3,faces),faces[0])
         self.assertEqual(clip_renderer.speaking_face(still,[talking,still,talking],faces),faces[1])
+        self.assertEqual(clip_renderer.speaking_face(still,[talking,still,talking],faces,[0,0,0]),faces[0])
+        self.assertEqual(clip_renderer.speaking_face(still,[talking,still,talking],faces,[900,500,850]),faces[1])
 
     def test_worker_heartbeats_alerts_and_supervisor_pass(self):
         now = datetime.now(timezone.utc)
@@ -331,8 +369,16 @@ class RobustnessUpgradeTests(unittest.TestCase):
             "CLIPFLOW_MEDIA_HOST_SECRET_KEY": "SECRET_TEST",
             "CLIPFLOW_MEDIA_HOST_PUBLIC_BASE_URL": "",
         }
+        import hashlib
+        digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
+        env.update(GLOBAL_DRY_RUN="false", CLIPFLOW_LIVE_PUBLISHING_ENABLED="1")
+        with patch.dict(os.environ,{**env,"GLOBAL_DRY_RUN":"true"}), self.assertRaises(MediaHostingError):
+            stage_clip_media(tmp,"clips/abc.mp4",http=http,expected_digest=digest)
+        with patch.dict(os.environ,env), self.assertRaises(MediaHostingError):
+            stage_clip_media(tmp,"clips/abc.mp4",http=http,expected_digest="0"*64)
+        self.assertFalse(seen)
         with patch.dict(os.environ, env):
-            staged = stage_clip_media(tmp, "clips/abc.mp4", http=http)
+            staged = stage_clip_media(tmp, "clips/abc.mp4", http=http, expected_digest=digest)
         self.assertEqual(len(seen), 1)
         self.assertEqual(staged["url_mode"], "presigned_get")
         self.assertIn("X-Amz-Signature=", staged["media_url"])
@@ -340,7 +386,7 @@ class RobustnessUpgradeTests(unittest.TestCase):
         # Loopback endpoints rejected
         with patch.dict(os.environ, {**env, "CLIPFLOW_MEDIA_HOST_ENDPOINT": "http://127.0.0.1:9000"}):
             with self.assertRaises(MediaHostingError):
-                stage_clip_media(tmp, "clips/abc.mp4", http=http)
+                stage_clip_media(tmp, "clips/abc.mp4", http=http, expected_digest=digest)
 
     def test_score_calibration_and_openai_transcription_provider(self):
         # Before 3 verified scored posts -> insufficient_data
@@ -439,6 +485,17 @@ class RobustnessUpgradeTests(unittest.TestCase):
         panel.media_sha256 = event.media_sha256
         self.db.commit()
         self.assertEqual(editorial_feedback(self.db, self.workspace_id)["panels"][0]["samples"], 1)
+        from app.models import PanelVote
+        panel.vision_model = "fixture"
+        for i in range(panel.panel_size):
+            self.db.add(PanelVote(session_id=panel.id,persona_id=f"test_{i}",persona_name="Test",
+                persona_role="Test",vote="nominate",score=70,hook_reaction="Test",critique="Test",
+                created_at=panel.created_at))
+        self.db.commit()
+        judges = editorial_feedback(self.db, self.workspace_id)["judges"]
+        self.assertEqual(len(judges),5)
+        self.assertIsNone(judges[0]["correlation"])
+        self.assertEqual(judges[0]["samples"],1)
         panel.created_at = now - timedelta(hours=1)
         self.db.commit()
         self.assertEqual(editorial_feedback(self.db, self.workspace_id)["panels"], [])

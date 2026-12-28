@@ -149,6 +149,9 @@ def transcribe_audio(video_id: str, language: str | None = None):
                         "text": word.word.strip(),
                     }
 
+                    probability = getattr(word, "probability", None)
+                    if isinstance(probability, (int, float)) and 0 <= probability <= 1:
+                        word_data["probability"] = round(probability, 4)
                     segment_words.append(word_data)
                     all_words.append(word_data)
 

@@ -145,7 +145,20 @@ def _watermark_filter(watermark):
     )
 
 
-def speaking_face(gray, following, faces):
+def local_audio(path, start, duration):
+    """Mono PCM samples, bounded to the local edit interval. Missing audio is unknown."""
+    import numpy as np
+    try:
+        result = subprocess.run([get_ffmpeg_binary(), "-nostdin", "-v", "error",
+            "-ss", str(start), "-i", str(path), "-vn", "-t", str(min(duration, 180)),
+            "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"],
+            timeout=12, capture_output=True, check=True)
+        return np.frombuffer(result.stdout, dtype="<i2").astype(float)
+    except (subprocess.SubprocessError, ValueError, OSError):
+        return np.array([])
+
+
+def speaking_face(gray, following, faces, energy=None):
     """Prefer sustained lower-face motion over general motion or static face size."""
     import cv2
     import numpy as np
@@ -161,6 +174,11 @@ def speaking_face(gray, following, faces):
             cheeks = float(change[15:29,8:40].mean())
             lips = float(change[29:42,12:36].mean())
             signal.append(lips - 1.25*cheeks)
+        if energy is not None and len(energy) == len(signal):
+            if max(energy) < 180:
+                return 0.0
+            # Use motion coinciding with audible frames. A constant soundtrack adds no preference.
+            return float(np.average(signal, weights=np.asarray(energy) + 1))
         return float(np.median(signal))
     scores = [(activity(rect),rect) for rect in faces]
     best, face = max(scores,key=lambda pair:pair[0])
@@ -173,6 +191,7 @@ def detect_speaker_center_ratio(
     duration: float,
     *,
     samples: int = 5,
+    audio=None,
 ) -> float | None:
     """Sample frames in [start, start+duration] and return median face center X ratio in [0, 1]."""
     try:
@@ -216,7 +235,17 @@ def detect_speaker_center_ratio(
                     if not ok or extra is None or extra.shape != frame.shape:
                         break
                     following.append(cv2.cvtColor(extra,cv2.COLOR_BGR2GRAY))
-            x, _y, w, _h = speaking_face(gray,following,faces)
+            energy = None
+            if following and audio is not None and len(audio):
+                import numpy as np
+                fps = cap.get(cv2.CAP_PROP_FPS)
+                if 1 <= fps <= 240:
+                    pts = [round(8000*(ts-start+i/fps)) for i in range(len(following)+1)]
+                    if pts[-1] <= len(audio):
+                        energy = [float(np.sqrt(np.mean(audio[a:b]**2))) for a,b in zip(pts,pts[1:])]
+                        if max(energy) < 180:
+                            continue
+            x, _y, w, _h = speaking_face(gray,following,faces,energy)
             centers.append((float(x) + float(w) / 2.0) / float(frame.shape[1]))
     finally:
         cap.release()
@@ -317,6 +346,7 @@ def detect_dynamic_crop_segments(
 ) -> list[dict]:
     """Build per-shot 9:16 crop center segments across detected scene boundaries."""
     cuts = detect_scene_cuts(source_path, start, duration)
+    audio = local_audio(source_path, start, duration)
     # Refresh the face position in longer takes. Keep scene changes instantaneous.
     from math import ceil
     boundaries = [0.0] + cuts + [round(duration, 3)]
@@ -334,7 +364,8 @@ def detect_dynamic_crop_segments(
         if seg_dur <= 0:
             continue
         samples = 3 if len(bounds) > 2 else 5
-        center = detect_speaker_center_ratio(source_path, start + seg_start, seg_dur, samples=samples)
+        center = detect_speaker_center_ratio(source_path, start + seg_start, seg_dur, samples=samples,
+            audio=audio[round(seg_start*8000):round(seg_end*8000)])
         if center is not None:
             last_known_center = center
         raw_segments.append({

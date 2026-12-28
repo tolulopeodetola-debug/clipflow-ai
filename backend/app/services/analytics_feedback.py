@@ -418,7 +418,7 @@ def _pearson(xs: list[float], ys: list[float]) -> float | None:
     return round(num / (dx * dy), 3)
 
 
-def submission_evidence(db, workspace, snapshot):
+def _submission_panel(db, workspace, snapshot):
     """Use the frozen handoff score and the media actually claimed on the verified attempt."""
     from app.models import DeliveryEvent, ClipScore
     receipt = latest_delivery(db, snapshot.plan_id)
@@ -442,11 +442,44 @@ def submission_evidence(db, workspace, snapshot):
     if not fingerprint or len(fingerprint) != 64:
         return score, None
     from app.models import PanelSession
-    panel = db.scalar(select(PanelSession.average_score).where(
+    panel = db.scalar(select(PanelSession).where(
         PanelSession.workspace_id == workspace, PanelSession.clip_asset_id == snapshot.clip_asset_id,
         PanelSession.platform == snapshot.platform, PanelSession.media_sha256 == fingerprint,
         PanelSession.created_at < cutoff).order_by(PanelSession.created_at.desc(), PanelSession.id.desc()).limit(1))
     return score, panel
+
+
+def submission_evidence(db, workspace, snapshot):
+    score, panel = _submission_panel(db, workspace, snapshot)
+    return score, panel.average_score if panel else None
+
+
+def _comparison(samples):
+    # Repeated deliveries of a single render must not inflate the sample size.
+    pairs = [(mean(x for x,_ in values), mean(y for _,y in values)) for values in samples.values()]
+    return dict(samples=len(pairs), correlation=_pearson(
+        [x for x,_ in pairs], [y for _,y in pairs]) if len(pairs)>=5 else None)
+
+
+def _judge_comparisons(db, matched):
+    from app.models import PanelVote
+    if not matched:
+        return []
+    votes = defaultdict(list)
+    for vote in db.scalars(select(PanelVote).where(PanelVote.session_id.in_(list(matched)))):
+        votes[vote.session_id].append(vote)
+    cohorts = defaultdict(lambda: defaultdict(list))
+    for sid, rows in votes.items():
+        panel, observations, cutoff = matched[sid]
+        if (not panel.vision_model or len(rows) != panel.panel_size or
+                len({v.persona_id for v in rows}) != len(rows) or
+                any(v.judge_type != "ai_persona" or _as_utc(v.created_at) >= cutoff for v in rows)):
+            continue
+        for v in rows:
+            key = (panel.platform, panel.vision_model, v.persona_id, v.persona_name)
+            cohorts[key][panel.media_sha256].extend((v.score,y) for y in observations)
+    return [dict(platform=platform, model=model, persona_id=persona, name=name, **_comparison(samples))
+            for (platform,model,persona,name), samples in sorted(cohorts.items())]
 
 
 def score_calibration(db, workspace: str) -> dict:
@@ -515,20 +548,27 @@ def editorial_feedback(db, workspace):
     patterns = review_patterns(db, workspace)
     latest = _latest_snapshots_per_plan(db, workspace)
     if not latest:
-        return {"cuts": [], "duration_groups": [], "advice": [], "panels": [], "patterns":patterns, "outlook":[]}
+        return {"cuts": [], "duration_groups": [], "advice": [], "panels": [], "patterns":patterns, "outlook":[], "judges":[]}
     clips = {row[0].id: row for row in db.execute(clip_query().where(
         Video.workspace_id == workspace, ClipAsset.id.in_([row.clip_asset_id for row in latest])))}
     groups = defaultdict(list)
     cuts = []
-    panel_pairs = defaultdict(list)
+    panel_pairs = defaultdict(lambda: defaultdict(list))
+    matched = {}
     for row in latest:
         if row.clip_asset_id not in clips:
             continue
         clip, moment, _, _ = clips[row.clip_asset_id]
         duration = clip.duration_seconds
-        score, panel = submission_evidence(db, workspace, row)
+        score, panel = _submission_panel(db, workspace, row)
         if panel is not None and row.retention_pct is not None:
-            panel_pairs[row.platform].append((panel, row.retention_pct))
+            panel_pairs[row.platform][panel.media_sha256].append((panel.average_score, row.retention_pct))
+            from app.models import DeliveryEvent
+            cutoff = _as_utc(db.scalar(select(func.min(DeliveryEvent.recorded_at)).where(
+                DeliveryEvent.plan_id==row.plan_id, DeliveryEvent.state=="submitting")))
+            _, values, previous = matched.get(panel.id, (panel, [], cutoff))
+            values.append(row.retention_pct)
+            matched[panel.id] = panel, values, min(previous,cutoff)
         item = dict(clip_id=clip.id, title=clip.title, hook=moment.hook, platform=row.platform,
                     duration=duration, score=score, retention=row.retention_pct, views=row.views,
                     shares=row.shares, watch_seconds=row.watch_time_seconds, source=row.source)
@@ -552,8 +592,7 @@ def editorial_feedback(db, workspace):
             if gap > 0:
                 advice.append(f"{platform} · Test another {top['band']} cut. Average retention was "
                               f"{gap} percentage points higher than {runner['band']} in this sample.")
-    panels = [dict(platform=platform, samples=len(pairs),
-                   correlation=_pearson([x for x, _ in pairs], [y for _, y in pairs]) if len(pairs) >= 5 else None)
+    panels = [dict(platform=platform, **_comparison(pairs))
               for platform, pairs in sorted(panel_pairs.items())]
     return {"cuts": cuts[:12], "duration_groups": results, "advice": advice, "panels": panels,
-            "patterns":patterns, "outlook":retention_outlook(db, latest, clips)}
+            "judges":_judge_comparisons(db,matched), "patterns":patterns, "outlook":retention_outlook(db, latest, clips)}

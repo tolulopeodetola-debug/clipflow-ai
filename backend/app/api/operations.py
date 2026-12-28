@@ -222,8 +222,8 @@ def inventory(db: Session = Depends(get_db)):
     active = db.scalar(select(func.count()).select_from(ProcessingJob).join(Video)
                        .where(Video.workspace_id == workspace,
                               ProcessingJob.status.in_(["queued", "running", "interrupted"])))
-    plans = db.scalar(select(func.count()).select_from(ExportPlan).join(Destination)
-                      .where(Destination.workspace_id == workspace, ExportPlan.status == "planned"))
+    from app.services.portfolio_metrics import export_progress
+    plans = export_progress(db, workspace, datetime.now(timezone.utc))["planned_exports_count"]
     source_bytes = db.scalar(sources.with_only_columns(func.sum(Video.file_size_bytes)))
     clip_bytes = db.scalar(clips.with_only_columns(func.sum(ClipAsset.file_size_bytes)))
     record = settings(db, workspace)
@@ -304,13 +304,16 @@ class WorkerCommand(Input):
 
 @router.get("/workers")
 def worker_status(db: Session = Depends(get_db)):
-    from app.services.worker_manager import workers, host_resources
+    from app.services.worker_manager import workers, host_resources, available_slots
     from app.services.worker_controls import paused
     from app.services.processing_job_service import preview_claims
     health = list_worker_health(db)
     managed = {key: worker.snapshot() for key, worker in workers.items()}
     preview = preview_claims(managed["processing"]["slots"])
-    return {"managed": managed, "workers": health, "resources": host_resources(),
+    resources = host_resources()
+    capacity = available_slots(managed["processing"]["slots"], resources)
+    return {"managed": managed, "workers": health, "resources": resources,
+            "effective_slots": 0 if paused("generation") else capacity,
             "running": preview["running"], "generation_paused": paused("generation"),
             "waiting_profiles": len(preview["planned"])}
 

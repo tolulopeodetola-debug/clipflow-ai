@@ -72,20 +72,48 @@ def _load_clip_context(db, clip_id: str):
     return row
 
 
+def audio_hints(samples):
+    import numpy as np
+    if len(samples) < 160:
+        return [], []
+    bars = [float(np.abs(block).max()) for block in np.array_split(samples, 160)]
+    peak = max(1, max(bars))
+    # Consecutive 50 ms blocks below about -45 dBFS. Never cut automatically.
+    blocks = samples[:len(samples)//400*400].reshape((-1, 400))
+    quiet = np.sqrt(np.mean(blocks**2, axis=1)) < 180
+    edges = np.flatnonzero(np.diff(np.r_[False, quiet, False]))
+    gaps = [{"start": int(a)*5, "end": int(b)*5} for a,b in edges.reshape((-1,2)) if b-a >= 12]
+    return [round(v/peak, 3) for v in bars], gaps
+
+
 @lru_cache(maxsize=64)
 def waveform(path, size, mtime):
-    import numpy as np
+    from app.services.clip_renderer import local_audio
+    return audio_hints(local_audio(path, 0, 180))
+
+
+def uncertain_words(video_id, candidate):
+    path = STORAGE_DIR / "transcripts" / f"{video_id}.json"
     try:
-        result = subprocess.run([get_ffmpeg_binary(), "-nostdin", "-v", "error", "-i", str(path),
-            "-vn", "-t", "180", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"],
-            timeout=12, capture_output=True, check=True)
-        samples = np.abs(np.frombuffer(result.stdout, dtype="<i2").astype(float))
-        if len(samples)<160:
-            return []
-        bars = [float(block.max()) for block in np.array_split(samples,160)]
-        return [round(v/max(1,max(bars)),3) for v in bars]
-    except (subprocess.SubprocessError, OSError):
-        return []
+        if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(STORAGE_DIR.resolve()):
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("video_id") != video_id:
+            return None
+        hints = []
+        measured = False
+        for word in data["words"]:
+            score = word.get("probability")
+            if (not isinstance(score, (int, float)) or not 0 <= score <= 1 or
+                    not candidate.start_seconds <= word["start"] < candidate.end_seconds):
+                continue
+            measured = True
+            if score < .65:
+                hints.append(dict(start=round(100*(word["start"]-candidate.start_seconds)),
+                                  text=word["text"], probability=score))
+        return hints if measured else None
+    except (OSError, AttributeError, KeyError, TypeError, ValueError):
+        return None
 
 
 def versions(db, clip):
@@ -99,7 +127,7 @@ def versions(db, clip):
 
 
 def get_clip_captions(db, clip_id: str, *, editor=False) -> dict:
-    clip, candidate, _, _ = _load_clip_context(db, clip_id)
+    clip, candidate, _, video = _load_clip_context(db, clip_id)
     if not clip.caption_path:
         raise HTTPException(404, "No caption file recorded for this clip.")
     ass_path = _safe_storage_file(clip.caption_path)
@@ -128,7 +156,8 @@ def get_clip_captions(db, clip_id: str, *, editor=False) -> dict:
         _, history = versions(db,clip)
         movie = _safe_storage_file(clip.clip_path)
         stat = movie.stat() if movie.is_file() else None
-        extra["waveform"] = waveform(movie,stat.st_size,stat.st_mtime_ns) if stat else []
+        extra["waveform"], extra["quiet"] = waveform(movie,stat.st_size,stat.st_mtime_ns) if stat else ([], [])
+        extra["uncertain_words"] = uncertain_words(video.id, candidate)
         extra["versions"] = [dict(clip_id=v.id,version=v.version,duration=v.duration_seconds,
             status=v.review_status,quality=v.quality_status) for v in history]
     return {
@@ -143,15 +172,17 @@ def get_clip_captions(db, clip_id: str, *, editor=False) -> dict:
 
 
 def _rewrite_dialogue_text(original_raw: str, new_plain: str) -> str:
-    """Preserve leading ASS alignment/positioning override tag if present, then insert clean text."""
-    leading = ""
-    if original_raw.startswith("{"):
-        end_brace = original_raw.find("}")
-        if end_brace != -1:
-            leading = original_raw[: end_brace + 1]
-    # Escape backslashes so ASS doesn't interpret user input as control sequences.
+    """Retain generated word colors when a correction keeps the same word count."""
     safe = new_plain.replace("\\", "/")
-    return f"{leading}{safe}"
+    words = safe.split()
+    tokens = re.split(r"(\{[^}]*\}|\\[Nn]|\s+)", original_raw)
+    slots = [i for i in range(0, len(tokens), 2) if tokens[i]]
+    if len(words) == len(slots):
+        for i, word in zip(slots, words):
+            tokens[i] = word
+        return "".join(tokens)
+    # Different token counts have no reliable per-word alignment.
+    return safe
 
 
 def ass_time(cs):

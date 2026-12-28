@@ -30,7 +30,7 @@ export function RightsEditor({id, legacy}: {id: string; legacy?: boolean}) {
     mutationFn:(body:object) => apiRequest<Rights>(url, {method:"POST", body:JSON.stringify(body)}),
     onSuccess:data => {
       client.setQueryData(["rights", id], data);
-      for (const key of ["operator", "distribution", "ops-health", "profiles", "clip-library", "clips", "approved-clips-for-handoff"]) void client.invalidateQueries({queryKey:[key]});
+      for (const key of ["operator", "distribution", "clip-readiness", "clip-details", "ops-health", "profiles", "clip-library", "clips", "approved-clips-for-handoff"]) void client.invalidateQueries({queryKey:[key]});
     },
     onError:() => void query.refetch(),
   });

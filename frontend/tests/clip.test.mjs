@@ -4,13 +4,14 @@ import { canDownload } from "../src/components/clips/download-policy.ts";
 import { formatBytes, formatDuration, formatStatus } from "../src/utils/format.ts";
 
 const clip = { clip_id: "a", review_status: "approved" };
-const ready = { ...clip, scope: "content_readiness", ready: true };
+const ready = { ...clip, scope: "content_readiness", ready: true, export_ready: true };
 test("matching approved content can be downloaded", () => {
   assert.equal(canDownload(clip, ready, false), true);
 });
 for (const [name, response] of Object.entries({
   loading: undefined,
   stale: { ...ready, clip_id: "b" },
+  blocked: { ...ready, export_ready: false },
   incomplete: { ...ready, ready: false },
   rejected: { ...ready, review_status: "rejected" },
   unrelated: { ...ready, scope: "internal_publishing_handoff" },

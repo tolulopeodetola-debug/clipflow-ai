@@ -36,7 +36,7 @@ export function Overview() {
   const counts = stats.data;
   const issues = [
     {count: data?.overdue_exports, title: "Past-due exports", detail: "Check delivery before retrying", icon: CalendarClock, href: "/schedule"},
-    {count: data?.permissions_to_verify, title: "Source permissions", detail: "Replace import confirmations", icon: ShieldAlert, href: "/sources#permissions"},
+    {count: data?.permissions_to_verify, title: "Source permissions", detail: "Check missing or outdated evidence", icon: ShieldAlert, href: "/sources#permissions"},
     {count: failed, title: "Jobs to inspect", detail: "Check failures and interruptions", icon: ListRestart, href: "/processing"},
     {count: data?.worker_issues?.length, title: "Worker check-ins", detail: "Check local processes", icon: Activity, href: "/processing#workers"},
   ].filter(issue => !!issue.count);
@@ -45,8 +45,8 @@ export function Overview() {
       <div><h1 className="text-3xl font-semibold">Studio overview</h1>
         <p className="mt-1.5 text-sm text-zinc-400">{data ? `${data.pending_reviews} pending records · ${data.review_groups} review groups · ${data.duplicate_records} duplicate renders in the library` : "Checking the active profile…"}</p>
       </div>
-      <button type="button" onClick={() => queries.forEach(q => void q.refetch())} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-400 hover:text-white">
-        <RefreshCw size={14} className={queries.some(q=>q.isFetching) ? "animate-spin" : ""}/> Refresh
+      <button aria-label="Refresh overview" type="button" onClick={() => queries.forEach(q => void q.refetch())} className="flex shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-400 hover:text-white">
+        <RefreshCw size={14} className={queries.some(q=>q.isFetching) ? "animate-spin" : ""}/> <span className="hidden sm:inline">Refresh</span>
       </button>
     </div>
     {queries.some(q => q.isError) && <p role="alert" className="text-sm text-amber-300">Some workspace data is unavailable. Refresh before acting on these counts.</p>}
@@ -87,7 +87,7 @@ export function Overview() {
         {issues.map(({count, title, detail, icon: Icon, href}) => <Link key={title} href={href} className="group flex items-center gap-3 border-t border-white/8 py-4 first-of-type:border-0">
           <Icon size={18} className="shrink-0 text-amber-300"/>
           <div className="flex-1"><p className="text-sm font-medium group-hover:text-indigo-200">{title} · {count}</p><p className="mt-1 text-xs text-zinc-400">{detail}</p></div>
-          <ChevronRight size={15} className="text-zinc-500"/>
+          <ChevronRight size={15} className="text-zinc-400"/>
         </Link>)}
         <Link href="/profiles" className={action + " border-t border-white/10 pt-4"}>All profiles <ArrowRight size={15}/></Link>
       </section>
@@ -114,7 +114,7 @@ export function Overview() {
       <div className="grid gap-2 sm:grid-cols-3 xl:grid-cols-5">
         {data?.workers.map(worker => <div key={worker.worker_name} className={surface + " p-4 text-sm"}>
           <p className="font-medium">{formatStatus(worker.worker_name)}</p>
-          <p className={"mt-2 text-xs " + (worker.status === "healthy" ? "text-emerald-300" : "text-amber-300")}>{formatStatus(worker.status)}</p>
+          <p className={"mt-2 text-xs " + (worker.status === "healthy" ? "text-emerald-300" : "text-amber-300")}>{worker.status === "healthy" ? worker.mode === "preview" ? "Preview healthy" : worker.mode === "execution" ? "Execution active" : "Check-in only" : formatStatus(worker.status)}</p>
           <p className="mt-1 text-xs text-zinc-400">{worker.last_seen_at ? new Date(worker.last_seen_at).toLocaleString() : "No check-in yet"}</p>
           {worker.last_error && <p className="text-xs text-red-300">{worker.last_error}</p>}
         </div>)}

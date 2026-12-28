@@ -1,4 +1,5 @@
 "use client";
+import { Rescore } from "./clips/rescore";
 import { profileUrl } from "@/lib/profile-store";
 import Link from "next/link";
 import { appConfig } from "@/config/app";
@@ -49,7 +50,7 @@ type Plan = {
 
 type Calendar = {
   destinations: Profile[];
-  handoffs: { id: string; title: string; clip_id: string; video_id: string; rights_confirmed: boolean }[];
+  handoffs: { id: string; title: string; clip_id: string; video_id: string; rights_confirmed: boolean; can_withdraw: boolean }[];
   plans: Plan[];
 };
 
@@ -150,6 +151,17 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
       client.invalidateQueries({ queryKey: ["approved-clips-for-handoff"] }),
       client.invalidateQueries({ queryKey: ["operator"] }),
     ]),
+  });
+
+  const withdraw = useMutation({
+    mutationFn: ({id, reason}: {id: string; reason: string}) =>
+      apiRequest<{clip_id:string}>("/distribution/handoffs/"+id+"/withdraw", {
+        method:"POST", body:JSON.stringify({reason, confirmed_unpublished:true}),
+      }),
+    onSuccess: () => { setEdit(null); },
+    onSettled: () => Promise.all(["ops-health","profiles","distribution","operator","clip-library","clips",
+      "approved-clips-for-handoff","clip-details","clip-readiness","clip-reviews","clip-library-stats","metrics"]
+      .map(key=>client.invalidateQueries({queryKey:[key]}))),
   });
 
   const write = useMutation({
@@ -344,7 +356,8 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
                     </p>
                   </div>
                   {clip.handoff_blockers?.length ? <div className="max-w-md text-xs text-amber-200">
-                    <p>{clip.handoff_blockers.map(handoffMessage).join(" · ")}</p>
+                    {clip.handoff_blockers.map(issue=><p className="text-sm" key={issue}>{handoffMessage(issue)}</p>)}
+                    <Rescore clip={clip}/>
                     <Link className="mt-1 inline-block underline" href={clip.rights_confirmed ? `/clips?clip=${clip.clip_id}` : `/sources#rights-${clip.video_id}`}>
                       {clip.rights_confirmed ? "Inspect clip" : "Review source permission"} →
                     </Link>
@@ -370,8 +383,25 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
           </section>
         );
       })()}
+      {withdraw.error && <p role="alert" className="text-red-300">{withdraw.error.message}</p>}
+      {withdraw.data && <Link href={`/reviews?clip=${withdraw.data.clip_id}`} className="block text-indigo-300 underline">Returned to review. Open clip →</Link>}
+      {data.handoffs.some(h => h.can_withdraw) && <details className="space-y-3 rounded-xl border border-white/10 p-4 text-sm">
+        <summary>Return an unused handoff to review</summary>
+        <p className="text-zinc-400">Cancel all plans first. Clips with delivery activity stay locked for reconciliation.</p>
+        {data.handoffs.filter(h => h.can_withdraw).map(h =>
+          <form key={h.id} className="space-y-3 border-t border-white/10 pt-3" onSubmit={e=>{
+            e.preventDefault();
+            const reason = String(new FormData(e.currentTarget).get("reason")).trim();
+            if (reason.length >= 3 && window.confirm("Withdraw this handoff and reopen the clip for review?")) withdraw.mutate({id:h.id,reason});
+          }}>
+            <p className="font-medium">{h.title}</p>
+            <input name="reason" required minLength={3} maxLength={1000} pattern=".*\S.*\S.*\S.*" aria-label="Withdrawal reason" placeholder="Reason for withdrawal" className={field}/>
+            <label className="flex items-center gap-2"><input type="checkbox" required/>I checked the destinations and nothing was posted.</label>
+            <button disabled={withdraw.isPending || write.isPending} className={button}>Withdraw and reopen</button>
+          </form>)}
+      </details>}
       {!data.destinations.length ? <Link href="/accounts" className="text-indigo-300">Add a destination profile →</Link> :
-        !data.handoffs.length ? <p>No clips have passed internal handoff yet. Approve a clip in <Link className="text-indigo-300 underline" href="/reviews">Reviews</Link> or <Link className="text-indigo-300 underline" href="/autopilot">inspect Autopilot →</Link></p> :
+        !data.handoffs.length ? <p>No active handoffs. Approve a clip in <Link className="text-indigo-300 underline" href="/reviews">Reviews</Link> or <Link className="text-indigo-300 underline" href="/autopilot">inspect Autopilot →</Link></p> :
         !data.handoffs.some(h => h.rights_confirmed && (!edit || edit.handoff_id === h.id)) ?
           <div className="space-y-2 rounded-xl border border-amber-400/20 bg-amber-400/5 p-4 text-sm text-amber-200">
             <p>Verify source permissions before scheduling these queued clips.</p>
@@ -521,9 +551,9 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
               </a>
             )}
             {p.status === "planned" && handoff.rights_confirmed && <a href={profileUrl(appConfig.apiBaseUrl.replace(/\/$/, "") + "/distribution/plans/" + p.id + "/download")}>Download MP4</a>}
-            <button disabled={write.isPending || !handoff.rights_confirmed} className="disabled:opacity-40" onClick={() => { preview.reset(); setEdit(p); }}>Reschedule</button>
-            {p.status === "planned" && <button disabled={write.isPending} onClick={() => {
-              if (window.confirm("Cancel this manual export plan?")) write.mutate({ path: "plans/" + p.id + "/cancel", body: { expected_updated_at: p.updated_at } });
+            <button disabled={write.isPending || !handoff.rights_confirmed || !!p.latest_delivery} className="disabled:opacity-40" onClick={() => { preview.reset(); setEdit(p); }}>Reschedule</button>
+            {p.status === "planned" && !p.latest_delivery && <button disabled={write.isPending} onClick={() => {
+              if (window.confirm("Cancel this plan? The clip stays queued until you withdraw its handoff.")) write.mutate({ path: "plans/" + p.id + "/cancel", body: { expected_updated_at: p.updated_at } });
             }}>Cancel plan</button>}
             <Link href={`/clips?clip=${handoff.clip_id}`}>Inspect clip</Link>
           </div>

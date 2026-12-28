@@ -72,6 +72,10 @@ type ContentProfile = {
     overdue_exports: number;
     pending_reviews: number;
     review_groups: number;
+    processing_seconds: number | null;
+    new_segments_last_24h: number;
+    median_processing_seconds: number | null;
+    processing_samples: number;
     duplicate_records: number;
     unique_media: number;
     auto_sourcing_enabled: boolean;
@@ -99,7 +103,7 @@ type ProfilePreset = {
 };
 
 type ProfilesResponse = {
-  workers: { name: string; status: string; concurrency?: number }[];
+  workers: { name: string; mode?: string; status: string; concurrency?: number }[];
   profiles: ContentProfile[];
   totals: {
     total_profiles: number;
@@ -127,6 +131,7 @@ export default function ProfilesPage() {
   const client = useQueryClient();
   const [activeSlug, setActiveSlug] = useState<string>(() => getActiveProfileSlug());
   const [showCreate, setShowCreate] = useState(false);
+  const [rate, setRate] = useState("");
   const [editing, setEditing] = useState<ContentProfile | null>(null);
   const [selectedPreset, setSelectedPreset] = useState<ProfilePreset | null>(null);
 
@@ -212,6 +217,29 @@ export default function ProfilesPage() {
         <span>Connected accounts · {data.totals.connected_accounts}</span>
         <span>Planned exports · {data.totals.total_planned_exports}</span>
       </div>}
+
+      {data?.profiles.length ? <section className="space-y-4 rounded-2xl border border-white/10 bg-[#141419] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div><h2 className="font-semibold">Portfolio · Last 24 hours</h2>
+            <p className="mt-1 text-sm text-zinc-400">Completed jobs and first-time source intervals. Queue counts are current.</p>
+          </div>
+          <label className="text-sm text-zinc-300">USD per job-hour
+            <input type="number" step="0.01" min="0" placeholder="Optional" value={rate} onChange={e=>setRate(e.target.value)}
+              className="ml-2 w-24 rounded-lg border border-white/15 bg-zinc-950 p-2"/>
+          </label>
+        </div>
+        <div className="divide-y divide-white/10">{data.profiles.map(({slug,name,stats})=>{
+          const cost = rate !== "" && Number(rate)>=0 && stats.processing_seconds != null ? Number(rate)*stats.processing_seconds/3600 : null;
+          return <div key={slug} className="grid grid-cols-2 gap-3 py-3 text-sm sm:grid-cols-3 xl:grid-cols-6">
+            <Link href="/processing" onClick={()=>setActiveProfileSlug(slug)} className="self-center break-words font-medium text-indigo-300">{name} →</Link>
+            {[["Running / queued", (stats.jobs.running ?? 0)+" / "+(stats.jobs.queued ?? 0)],["Jobs", stats.processing_samples],
+              ["New segments",stats.new_segments_last_24h],["Median job",stats.median_processing_seconds == null ? "—" : stats.median_processing_seconds+"s"],
+              ["Est. compute",cost == null ? "—" : "$"+cost.toFixed(2)]].map(([label,value])=>
+                <div key={label}><p className="text-xs text-zinc-400">{label}</p><p className="mt-1 font-semibold tabular-nums">{value}</p></div>)}
+          </div>;
+        })}</div>
+        <p className="text-xs leading-5 text-zinc-400">Estimate uses your optional rate and summed completed job time, including overlapping jobs. Excludes provider charges.</p>
+      </section> : null}
 
       {showCreate && (
         <section className="space-y-4 rounded-xl border border-indigo-500/40 bg-zinc-900 p-6">
@@ -719,7 +747,7 @@ export default function ProfilesPage() {
       {data?.workers && <section className="space-y-3 text-xs text-zinc-400">
         <h2 className="text-sm font-semibold text-zinc-200">Shared workers</h2>
         <div className="flex flex-wrap gap-2">{data.workers.map(w => <span key={w.name} className="rounded-lg border border-white/10 px-3 py-2">
-          {formatStatus(w.name)} · {formatStatus(w.status)} {w.concurrency && `· ${w.concurrency} slots`}
+          {formatStatus(w.name)} · {w.status === "healthy" && w.mode === "preview" ? "Preview healthy" : w.status === "healthy" && w.mode === "execution" ? "Execution active" : formatStatus(w.status)} {w.concurrency && `· ${w.concurrency} slots`}
         </span>)}</div>
         <p>Each tab has its own profile. Pausing stops new work while running jobs finish. Queued jobs stay in place.</p>
       </section>}

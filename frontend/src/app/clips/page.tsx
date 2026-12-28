@@ -16,5 +16,5 @@ async function Queue({searchParams}: Props) {
 }
 
 export default function ClipsPage(props: Props) {
-  return <Suspense fallback={<p>Loading review queue…</p>}><Queue {...props}/></Suspense>;
+  return <Suspense fallback={<p>Loading clip library…</p>}><Queue {...props}/></Suspense>;
 }

@@ -41,6 +41,7 @@ export async function submitReviewDecision(
   action: ReviewAction,
   reason?: string,
   confirmReuse = false,
+  duplicateOf?: string,
 ) {
   return apiRequest<unknown>(
     `/clips/${encodeURIComponent(clipId)}/${action}`,
@@ -48,6 +49,7 @@ export async function submitReviewDecision(
       method: "POST",
       body: JSON.stringify({
         reason: reason?.trim() || null,
+        duplicate_of: action === "reject" ? duplicateOf : undefined,
         confirm_reuse: action === "approve" && confirmReuse,
       }),
     },

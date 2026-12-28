@@ -33,6 +33,8 @@ import {
 
 interface Props {
   clip: Clip;
+  navigate?: (direction: number) => void;
+  dialog?: boolean;
   onUpdated: (clip: Clip) => void;
 }
 
@@ -71,7 +73,7 @@ function formatDate(value: string) {
 
 export function ClipReviewPanel({
   clip,
-  onUpdated,
+  onUpdated, navigate, dialog,
 }: Props) {
   const queryClient = useQueryClient();
 
@@ -81,6 +83,7 @@ export function ClipReviewPanel({
   });
   const [saved, setSaved] = useState(true);
   const [reuse, setReuse] = useState(false);
+  const approvedCopy = clip.copies?.find(c => c.review_status === "approved");
   const needsReuse = clip.shared_media || clip.rejected_copy;
   function writeNote(value: string) {
     setReason(value);
@@ -115,7 +118,7 @@ export function ClipReviewPanel({
       await submitReviewDecision(
         clip.clip_id,
         action,
-        reason, reuse,
+        reason, reuse, approvedCopy?.clip_id,
       );
 
       return action;
@@ -127,7 +130,7 @@ export function ClipReviewPanel({
 
       const messages = {
         approve: "Clip approved successfully.",
-        reject: "Clip rejected successfully.",
+        reject: approvedCopy ? "Duplicate dismissed. Original approval retained." : "Clip rejected successfully.",
         reopen: "Clip reopened for review.",
       };
 
@@ -188,7 +191,8 @@ export function ClipReviewPanel({
     historyQuery.isPending ||
     historyQuery.isError;
 
-  const cannotApprove = disabled || !qualityPassed || !!clip.duplicate_occupied ||
+  const cannotApprove = disabled || !qualityPassed || !clip.copies || !!clip.duplicate_occupied ||
+    !!clip.handoff_blockers?.includes("media_unavailable") ||
     Boolean(needsReuse && (!reason.trim() || !reuse));
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
@@ -199,15 +203,16 @@ export function ClipReviewPanel({
       e.preventDefault();
       const approve = e.code === "KeyA";
       if (approve && cannotApprove) return;
-      if (window.confirm((approve ? "Approve " : "Reject ") + clip.title + "?"))
+      if (window.confirm((approve ? "Approve " : approvedCopy ? "Dismiss duplicate " : "Reject ") + clip.title + "?"))
         mutation.mutate(approve ? "approve" : "reject");
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [mutation, cannotApprove, disabled, currentStatus, clip.title]);
+  }, [mutation, cannotApprove, disabled, currentStatus, clip.title, approvedCopy]);
 
   function handleDecision(action: ReviewAction) {
     if (disabled) return;
+    if (action === "reject" && approvedCopy && !window.confirm("Dismiss only this duplicate and keep the approved copy?")) return;
 
     setMessage("");
 
@@ -241,7 +246,7 @@ export function ClipReviewPanel({
       </div>
 
       {currentStatus === "pending_review" && (
-        <p className="text-xs leading-relaxed text-zinc-500">
+        <p className="text-xs leading-relaxed text-zinc-400">
           Review the video, metadata and quality report
           before approval. Scheduling is a separate step.
           {!clip.copies && <Link className="mt-2 block text-indigo-300 underline" href={`/reviews?clip=${clip.clip_id}`}>
@@ -252,8 +257,8 @@ export function ClipReviewPanel({
 
       {currentStatus === "approved" && (
         <p className="rounded-lg bg-emerald-500/10 p-3 text-xs text-emerald-400">
-          This clip has been approved.
-          Reopen it to make further metadata changes.
+          {clip.queued ? <Link href="/schedule" className="underline">Already queued. Manage plans and withdraw unused handoffs in Schedule →</Link>
+            : "This clip has been approved. Reopen it to make further metadata changes."}
         </p>
       )}
 
@@ -301,7 +306,7 @@ export function ClipReviewPanel({
             className="w-full rounded-lg border border-zinc-700 bg-zinc-950 p-3 text-sm outline-none focus:border-indigo-500 disabled:opacity-50"
           />
 
-          <p className="text-right text-xs text-zinc-500">
+          <p className="text-right text-xs text-zinc-400">
             {!saved ? "Draft unavailable · " : reason.length ? "Draft saved in this tab · " : ""}{reason.length}/2000
           </p>
 
@@ -313,32 +318,25 @@ export function ClipReviewPanel({
           I reviewed {clip.shared_media ? clip.rejected_copy ? "the previous rejection and use in another profile" : "use in another profile" : "the previous rejection"} and intentionally want to reuse this video.
         </label>}
       {currentStatus === "pending_review" && (
-        <div className="grid grid-cols-2 gap-3">
-
-          <button
-            type="button"
-            disabled={cannotApprove}
-            onClick={() => handleDecision("approve")}
-            className="flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 py-2.5 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
-          >
-            <CheckCircle2 size={16} />
-            Approve
-          </button>
-
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => handleDecision("reject")}
-            className="flex items-center justify-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2.5 text-sm font-medium text-red-400 hover:bg-red-500/20 disabled:opacity-40"
-          >
-            <XCircle size={16} />
-            Reject
-          </button>
-
+        <div className={`fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-[#111117]/98 px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-10px_32px_#0003] ${dialog ? "" : "lg:left-64"}`}>
+          <div className="mx-auto flex max-w-4xl items-center justify-center gap-2 text-sm font-semibold">
+            {navigate && <button type="button" aria-label="Previous" disabled={mutation.isPending}
+              onClick={()=>navigate(-1)} className="h-11 shrink-0 rounded-lg border border-white/15 px-3 text-indigo-200">←<span className="hidden sm:inline"> Previous</span></button>}
+            <button type="button" disabled={cannotApprove} onClick={()=>handleDecision("approve")}
+              className="flex h-11 max-w-56 flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-700 px-2 text-white hover:bg-emerald-600 disabled:opacity-40">
+              <CheckCircle2 size={16} className="hidden sm:block"/>Approve
+            </button>
+            <button type="button" disabled={disabled} onClick={()=>handleDecision("reject")}
+              className="flex h-11 max-w-56 flex-1 items-center justify-center gap-2 rounded-lg border border-red-400/30 bg-red-500/10 px-2 text-red-300 hover:bg-red-500/20 disabled:opacity-40">
+              <XCircle size={16} className="hidden sm:block"/>{approvedCopy ? "Dismiss copy" : "Reject"}
+            </button>
+            {navigate && <button type="button" aria-label="Next clip" disabled={mutation.isPending}
+              onClick={()=>navigate(1)} className="h-11 shrink-0 rounded-lg border border-white/15 px-3 text-indigo-200"><span className="hidden sm:inline">Next clip </span>→</button>}
+          </div>
         </div>
       )}
 
-      {(currentStatus === "approved" ||
+      {!clip.queued && (currentStatus === "approved" ||
         currentStatus === "rejected") && (
 
         <button
@@ -397,7 +395,7 @@ export function ClipReviewPanel({
 
           {historyQuery.isPending ? (
 
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs text-zinc-400">
               Loading review history...
             </p>
 
@@ -421,7 +419,7 @@ export function ClipReviewPanel({
 
           ) : historyQuery.data.reviews.length === 0 ? (
 
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs text-zinc-400">
               No review decisions recorded yet.
             </p>
 
@@ -444,7 +442,7 @@ export function ClipReviewPanel({
                       {formatStatus(review.decision)}
                     </span>
 
-                    <span className="text-xs text-zinc-500">
+                    <span className="text-xs text-zinc-400">
                       {formatDate(review.created_at)}
                     </span>
 
@@ -464,9 +462,10 @@ export function ClipReviewPanel({
 
                   <p className="text-xs text-zinc-600">
                     Reviewer: {review.reviewer_type}
-                    {review.reviewer_identifier
-                      ? ` · ${review.reviewer_identifier}`
-                      : ""}
+                    {review.reviewer_identifier?.startsWith("owner:reuse:") ? " · Reuse confirmed"
+                      : review.reviewer_identifier?.startsWith("owner:duplicate:") ? " · Dismissed duplicate"
+                      : review.reviewer_identifier === "owner:withdrawal" ? " · Withdrawn from schedule"
+                      : review.reviewer_identifier ? " · " + review.reviewer_identifier : ""}
                   </p>
 
                 </div>

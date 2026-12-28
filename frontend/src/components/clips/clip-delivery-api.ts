@@ -10,6 +10,8 @@ import {
 export interface PublishingReadiness {
   clip_id: string;
   ready: boolean;
+  export_ready: boolean;
+  export_blockers: string[];
   scope: string;
   review_status: string;
   quality_status: string;

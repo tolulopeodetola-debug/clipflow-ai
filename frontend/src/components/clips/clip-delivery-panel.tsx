@@ -1,5 +1,6 @@
 "use client";
 
+import { handoffMessage } from "@/utils/format";
 import { canDownload } from "./download-policy";
 import { useQuery } from "@tanstack/react-query";
 
@@ -74,7 +75,7 @@ export function ClipDeliveryPanel({
 
   const readiness = readinessQuery.data;
 
-  const downloadAllowed = canDownload(clip, readiness, readinessQuery.isError);
+  const downloadAllowed = readiness?.export_ready === true && canDownload(clip, readiness, readinessQuery.isError);
 
   return (
     <section
@@ -158,21 +159,20 @@ export function ClipDeliveryPanel({
 
           <div
             className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${
-              readiness.ready
+              downloadAllowed
                 ? "border-emerald-500/20 bg-emerald-500/5 text-emerald-400"
                 : "border-amber-500/20 bg-amber-500/5 text-amber-400"
             }`}
           >
 
-            {readiness.ready ? (
+            {downloadAllowed ? (
               <CheckCircle2 size={17} />
             ) : (
               <AlertTriangle size={17} />
             )}
 
-            {readiness.ready
-              ? "Content ready for delivery"
-              : "Content not ready for delivery"}
+            {downloadAllowed ? "Manual download available"
+              : readiness.ready ? "Editorially approved · Export blocked" : "Export blocked"}
 
           </div>
 
@@ -242,6 +242,7 @@ export function ClipDeliveryPanel({
 
           )}
 
+          {readiness.export_blockers?.map(issue => <p key={issue} className="text-sm text-amber-300">{handoffMessage(issue)}</p>)}
           {readiness.warnings.length > 0 && (
 
             <div className="space-y-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3">

@@ -63,8 +63,9 @@ type Operations = {
   overdue_exports: number;
   permissions_to_verify: number;
   legacy_permission_video_ids: string[];
+  permission_gap_ids: string[];
   worker_issues: string[];
-  workers: {worker_name: string; status: string; last_seen_at: string | null; last_error: string | null}[];
+  workers: {mode?: string; worker_name: string; status: string; last_seen_at: string | null; last_error: string | null}[];
   active_alerts: {id: string; severity: string; category: string; message: string}[];
 };
 

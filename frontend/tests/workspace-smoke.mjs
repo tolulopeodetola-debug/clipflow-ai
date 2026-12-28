@@ -42,8 +42,12 @@ async function checkWorkspace() {
             const video = document.querySelector("video[controls]");
             return video?.src.includes(id) && video.readyState >= 2;
           }, id);
+          const approve = page.getByRole("button", {name:"Approve",exact:true});
+          await approve.waitFor();
+          const box = await approve.boundingBox();
+          assert.ok(box && box.y >= 0 && box.y + box.height <= 850);
           await page.locator("#review-reason").fill("Draft for local test");
-          await page.getByText("Next clip", {exact: true}).click();
+          await page.getByRole("button", {name: "Next clip",exact:true}).click();
           await page.waitForFunction(id => {
             const video = document.querySelector("video[controls]");
             return video && !video.src.includes(id) && video.readyState >= 2;
@@ -53,7 +57,7 @@ async function checkWorkspace() {
           await page.reload();
           await page.waitForFunction(id => document.querySelector("video[controls]")?.src.includes(id),
             new URL(next).searchParams.get("clip"));
-          await page.getByText("Previous", {exact: true}).click();
+          await page.getByRole("button", {name:"Previous",exact:true}).click();
           await page.waitForFunction(id => document.querySelector("video[controls]")?.src.includes(id), id);
           assert.equal(await page.locator("#review-reason").inputValue(), "Draft for local test");
           await page.locator("#review-reason").fill("");

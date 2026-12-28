@@ -8,8 +8,8 @@ import { formatStatus, formatDuration, formatBytes } from "@/utils/format";
 type WorkerName = "processing" | "supervisor";
 type Command = {worker: WorkerName; action: "start" | "stop" | "restart"; slots: number};
 type Report = {
-  managed: Record<WorkerName, {status:string; slots:number; restarts:number}>;
-  workers: {worker_name:string; status:string; stale:boolean}[];
+  managed: Record<WorkerName, {status:string; slots:number; restarts:number; last_exit?:number|null}>;
+  workers: {mode?:string; worker_name:string; status:string; stale:boolean}[];
   resources: {memory_used_pct:number|null; disk_free:number; load_one_minute:number; cpu_count:number};
   running:number;
   generation_paused:boolean;
@@ -60,7 +60,8 @@ export function WorkerManager({queued}: {queued:number}) {
             {external ? "Externally managed" : m.status === "unmanaged" ? "Not started here" : formatStatus(m.status)}
             {managed && ` · ${m.slots} slots · ${m.restarts} recoveries`}
           </span></h3>
-          <p className="mt-1 text-xs leading-5 text-zinc-400">{detail} Last report · {formatStatus(heartbeat?.status ?? "unknown")}</p>
+          <p className="mt-1 text-sm leading-5 text-zinc-400">{detail} Last report · {heartbeat?.status==="healthy" && heartbeat.mode==="preview" ? "Preview healthy" : heartbeat?.status==="healthy" && heartbeat.mode==="execution" ? "Execution active" : formatStatus(heartbeat?.status ?? "unknown")}</p>
+          {m.last_exit != null && <p className="mt-2 text-sm text-amber-300">Last exit {m.last_exit}. {m.last_exit===2 ? "Check for an existing worker or invalid start options." : "Check available memory, disk space and local model availability before restarting."}</p>}
         </div>
         <div className="flex gap-2 text-sm">{(["start","restart","stop"] as const).map(action=>
           <button key={action} aria-label={action+" "+worker} className={button}

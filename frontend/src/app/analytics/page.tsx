@@ -33,6 +33,7 @@ type Metrics = {
     cuts: {clip_id:string; platform:string; title:string; hook:string|null; score:number|null; duration:number; views:number|null; shares:number|null; retention:number|null; watch_seconds:number|null; source:string}[];
     duration_groups: {platform:string; band:string; measured:number; posts:number; retention:number|null}[];
     advice:string[];
+    panels?: {platform:string; samples:number; correlation:number|null}[];
   };
   delivery_states: Record<string, number>;
   awaiting_reconciliation: number;
@@ -203,6 +204,13 @@ export default function Analytics() {
       {data.editorial.advice.length ? data.editorial.advice.map(line=><p className="text-sm text-indigo-200" key={line}>{line}</p>) :
         <p className="text-sm text-zinc-400">Compare lengths once two duration groups on the same platform each have at least three verified posts with retention data.</p>}
       {data.editorial.duration_groups.map(g=><p key={g.platform+g.band} className="text-sm">{g.platform} · {g.band} · {showMetric(g.retention,"%")} average retention · {g.measured} of {g.posts} measured</p>)}
+      <div className="space-y-1 border-t border-white/10 pt-4 text-sm">
+        <h3 className="font-semibold">Test Crowd scores and measured retention</h3>
+        <p className="text-zinc-400">Compare pre-submission scores with verified retention. Correlation needs at least five pairs on the same platform and variation in both measures.</p>
+        {data.editorial.panels?.length ? data.editorial.panels.map(item =>
+          <p key={item.platform}>{item.platform} · {item.samples} pairs · Correlation {showMetric(item.correlation)}</p>) :
+          <p className="text-zinc-400">No matching results yet.</p>}
+      </div>
       {data.editorial.cuts.map((row,i)=><details key={i} className="space-y-2 border-t border-white/10 pt-3 text-sm">
         <summary>{row.platform} · {row.title} · {showMetric(row.retention,"%")} retention</summary>
         <p>{row.hook ?? "Opening hook unavailable"}</p>

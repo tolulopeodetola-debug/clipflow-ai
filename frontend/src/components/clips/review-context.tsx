@@ -1,8 +1,9 @@
 "use client";
 
+import { Rescore } from "./rescore";
 import Link from "next/link";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api/client";
 import { profileUrl } from "@/lib/profile-store";
 import { formatStatus, handoffMessage } from "@/utils/format";
@@ -18,15 +19,29 @@ export function ReviewContext({clip, choose}: {clip: Clip; choose: (id: string) 
       "/clips/" + clip.clip_id + "/comparison", {signal}),
     enabled: false, retry: false,
   });
+  const [checks, setChecks] = useState(false);
+  const diagnostics = useQuery({
+    queryKey:["editorial-checks",clip.clip_id,clip.updated_at],
+    queryFn:({signal})=>apiRequest<{captions:null|{opening:string; lines:number; fast:number; invalid:number};hook_score:number|null}>(
+      "/clips/"+clip.clip_id+"/editorial-checks",{signal}),
+    enabled:checks, retry:false,
+  });
+  const stories = useMutation({
+    mutationFn:()=>apiRequest<{checked:number;matches:{clip_id:string;title:string}[]}>(
+      "/clips/"+clip.clip_id+"/compare-stories",{method:"POST"}),
+    retry:false,
+  });
+  const captions = diagnostics.data?.captions;
   const copies = clip.copies ?? [];
   return <div className="space-y-3 text-sm">
     {clip.hook && <div className="border-l-2 border-indigo-400 pl-3 text-zinc-300">
       <p className="mb-1 text-xs text-indigo-300">Opening hook · Moment estimate {clip.engagement_score}/100</p>
       {clip.hook}
     </div>}
-    {!!clip.handoff_blockers?.length && <div className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-xs text-amber-200">
+    {!!clip.handoff_blockers?.length && <div className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-sm leading-relaxed text-amber-200">
       <p className="mb-1 font-semibold">Scheduling blocked</p>
       {clip.handoff_blockers.map(item => <p key={item}>{handoffMessage(item)}</p>)}
+      <Rescore clip={clip}/>
       {!clip.rights_confirmed && <Link className="mt-2 inline-block underline" href={`/sources#rights-${clip.video_id}`}>Review source rights →</Link>}
     </div>}
     {!!copies.length && <details className="space-y-2 rounded-xl border border-white/10 p-3 text-xs">
@@ -37,7 +52,26 @@ export function ReviewContext({clip, choose}: {clip: Clip; choose: (id: string) 
           <Link className="text-indigo-300" href={`/clips?clip=${copy.clip_id}`}>Inspect</Link>}
       </div>)}
     </details>}
-    <button className="text-xs font-medium text-indigo-300" onClick={() => void comparison.refetch()} disabled={comparison.isFetching}>
+    <details onToggle={e=>setChecks(e.currentTarget.open)} className="space-y-3 rounded-xl border border-white/10 p-3">
+      <summary>Opening, captions and story similarity</summary>
+      {diagnostics.isError ? <p role="alert">Unable to read editorial checks.</p> : !diagnostics.data ? <p>Reading captions…</p> :
+        <div className="space-y-2 text-zinc-300">
+          <p>Final hook score · {diagnostics.data.hook_score == null ? "Unavailable" : diagnostics.data.hook_score+"/100"}</p>
+          {captions?.lines ? <>
+            <p>First three seconds · {captions.opening || "No opening captions"}</p>
+            <p>{captions.lines} cues · {captions.fast} above 20 characters/sec · {captions.invalid} timing issues</p>
+          </> : <p>Caption timing unavailable.</p>}
+        </div>}
+      <button className="text-indigo-300" disabled={stories.isPending} onClick={()=>stories.mutate()}>
+        {stories.isPending ? "Comparing story summaries…" : "Compare stories with local Ollama"}
+      </button>
+      {stories.isError && <p role="alert">{stories.error.message}</p>}
+      {stories.data && <div className="space-y-2">
+        <p className="text-zinc-400">{stories.data.matches.length} possible repeats among {stories.data.checked} recent cuts. Check the videos before deciding.</p>
+        {stories.data.matches.map(m=><Link key={m.clip_id} className="block text-indigo-300" href={`/clips?clip=${m.clip_id}`}>{m.title} →</Link>)}
+      </div>}
+    </details>
+    <button className="text-sm font-medium text-indigo-300" onClick={() => void comparison.refetch()} disabled={comparison.isFetching}>
       {comparison.isFetching ? "Comparing cuts…" : "Find overlapping or visually similar cuts"}
     </button>
     {comparison.isError && <p role="alert">Comparison unavailable.</p>}

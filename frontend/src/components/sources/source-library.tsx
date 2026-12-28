@@ -107,7 +107,7 @@ export function SourceLibrary() {
             </h2>
 
             <p className="mt-1 text-xs text-zinc-500">
-              {videos.data?.count ?? 0} source videos
+              {videos.data?.count ?? 0} source videos · {ops.data?.permissions_to_verify ?? "…"} need permission evidence
             </p>
           </div>
 
@@ -226,7 +226,7 @@ export function SourceLibrary() {
                 </button>
                 <Similarity id={video.video_id} />
                 <Observations id={video.video_id} />
-                <RightsEditor id={video.video_id} legacy={ops.data?.legacy_permission_video_ids?.includes(video.video_id)} />
+                <RightsEditor id={video.video_id} legacy={ops.data?.permission_gap_ids?.includes(video.video_id)} />
 
               </div>
             );

@@ -16,6 +16,7 @@ export const CLIP_API = `${API_ROOT}/api/v1`;
 
 export interface Clip {
   copies?: {clip_id: string; title: string; review_status: string}[];
+  queued?: boolean;
   shared_media?: boolean;
   rejected_copy?: boolean;
   duplicate_occupied?: boolean;

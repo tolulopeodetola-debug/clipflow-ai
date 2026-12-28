@@ -6,7 +6,7 @@
 
 [Current local panel architecture, delivery requirements and quarantine lifecycle](Panel-audit.md)
 
-> **Version:** V2.0 Multi-Profile Platform (Schema Revision `0021`, 110 OpenAPI paths, 33 application tables, 13 Next.js routes)
+> **Version:** V2.0 Multi-Profile Platform (Schema Revision `0022`, 111 OpenAPI paths, 33 application tables, 13 Next.js routes)
 > **Updated:** 27 December 2026
 > **Scope:** Centralized autonomous multi-profile, multi-niche, multi-account content clipping & social media publishing platform (`R01–R13`, `B00–B12`, Test Crowd, 30-Day Quarantine, Comma/Excel YouTube Import, 3-Day Inactivity Auto-Sourcing, Hybrid Owner Direct-Publish, and Multi-Profile Brand OS).
 
@@ -97,7 +97,7 @@ npm run dev
 
 ---
 
-## 4. Database Schema (Alembic Revision `0021` · 33 Application Tables)
+## 4. Database Schema (Alembic Revision `0022` · 33 Application Tables)
 
 | Revision | Tables | Responsibility |
 |---|---|---|
@@ -118,6 +118,7 @@ npm run dev
 | `0019` | `auto_sourcing_configs`, `auto_sourcing_runs` | Inactivity-triggered YouTube creator auto-sourcing (default 3 days / 1–30 days configurable), zero-API-key RSS/yt-dlp discovery, deduplication, and audit history |
 | `0020` | `content_profiles` | Multi-profile, multi-niche, multi-account brand OS (8 niche presets, isolated workspaces via `X-ClipFlow-Profile`, per-profile seed creators/channels/keywords, clipping rules, watermarks/framing/captions, daily targets, review mode, and multi-profile worker orchestration) |
 | `0021` | `publishing_handoffs`, `autopilot_events` | Withdraw unused handoffs, retain history and enforce active uniqueness. |
+| `0022` | `delivery_events` | Persist the fingerprint at submission. No historical backfill. |
 
 Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `docs/orm.sql`.
 
@@ -157,9 +158,23 @@ Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `do
 - `GET /api/v1/clips/{clip_id}/editorial-checks` reports opening text, cue timing and cues above 20 characters per second. `POST /api/v1/clips/{clip_id}/compare-stories` compares descriptions for up to 12 recent alternatives with local Ollama. Inspect the videos before relying on suggestions.
 - `POST /api/v1/clips/{clip_id}/rescore` fills a missing final assessment using the stored transcript, quality report, policy and installed local model. Existing scores remain unchanged. Missing evidence can still prevent automatic eligibility.
 - Verify the destination before cancelling an unused plan. Once all plans are cancelled and there is no delivery history, use Schedule or `POST /api/v1/distribution/handoffs/{handoff_id}/withdraw` with `confirmed_unpublished` set to true and a reason. Withdrawal returns the clip to review, preserves the original handoff and requires fresh approval. If delivery is uncertain, reconcile first.
-- Worker check-ins distinguish preview and execution. Portfolio estimates multiply completed job-hours by the optional rate, counting overlapping jobs individually. Analytics excludes predictions made after observations and needs at least five paired samples per platform for the Test Crowd comparison.
+- Worker check-ins distinguish preview and execution. Portfolio estimates multiply completed job-hours by the optional rate, counting overlapping jobs individually. Analytics uses the original handoff score from before the first submission and needs at least five paired samples per platform for the Test Crowd comparison.
 
-## 6. REST API Surface (110 Paths)
+### Editing and comparing
+
+1. Choose **Caption timeline and framing** in Review or Clip library. Use a cue or the dropdown to seek. Times are seconds from the beginning of the clip. The editor plays the original until the new render completes. Use fit or blur to preserve wide scenes. Follow face uses local face detection and can switch between speakers. Check framing manually.
+2. The captions PUT accepts paired integer `start_cs` and `end_cs` in centiseconds, optional `expected_version` and at most 500 edited cues. An active handoff locks rendering. Each successful render creates another clip version. Follow the returned `clip_id`. The original keeps its file, decisions and scores. Review and score the new version separately. Avoid resubmitting after a timeout until you have checked the library.
+3. Find similar cuts to compare two players. The second player starts muted. Indexed uploads with at least 80% source interval overlap across profiles trigger a count in editorial checks. This is advisory. No other profile's titles or IDs are disclosed.
+4. `POST /api/v1/clips/{clip_id}/hook-options` drafts two headlines with local Ollama. Check accuracy before a vote. Each reviewer picks one option on the same device. The order is randomized per vote. The test has no identity checks, persists no votes and makes no changes to the title or video. It cannot establish audience lift.
+5. Use review tags to guide future selections. A fixed editorial reminder activates after three distinct human rejections with the same tag among the last 100 decisions for a profile. Only the most recent decision per clip counts. Reopening removes that signal. Dismissed duplicates and free-form note contents are excluded from prompts.
+
+### Planning and interpreting results
+
+- In Schedule, drag a future eligible plan to a date or select the plan and choose a date. The proposal preserves the local hour and minute and checks the destination timezone and limits. Confirm the reschedule to save. A past-due manual plan with no journal entry requires an explicit UI check. If delivery is uncertain, keep it unchanged and verify the destination independently.
+- Analytics shows a daily editorial suggestion, with verified comparisons and active review reminders taking priority over general guidance. The retention forecast uses a historical average within the same platform and duration band. At least five earlier measured clips and three later tests are required. Average error is in percentage points. Test Crowd correlation excludes legacy attempts with no fingerprint.
+- Profiles estimates net earnings for the last 24 hours from entered revenue minus entered additional costs and estimated compute. All inputs stay in the current view. Missing processing measurements leave the estimate blank. Treat the result as a planning estimate and reconcile with actual bills.
+
+## 6. REST API Surface (111 Paths)
 
 Full machine-readable contract: `docs/openapi.json`.
 

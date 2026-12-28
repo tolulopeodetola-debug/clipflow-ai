@@ -1,4 +1,4 @@
-# Architecture and contracts · 2026-12-27
+# Architecture and contracts · 2026-12-28
 
 [Import videos from links or Excel](Imports.md)
 
@@ -13,6 +13,12 @@ Before rendering, rank candidates in the current profile and skip intervals that
 The review index checks media location, job, quality and length. For equal-size candidates it uses SHA-256 cached against file metadata. A missing file remains a separate unverified record. Only verified exact matches collapse into a group. Portfolio checks surface a reuse flag without other profiles’ titles or decisions. Approval and internal handoff enforce reuse rules. A human reuse decision records a digest in the reviewer identifier and a reason. Changing the bytes invalidates that confirmation. These checks leave individual attempts and historical decisions intact. Reads still scale with library size and cold reads can require hashing large files.
 
 One local API process owns the managed child handles. Child startup uses an allowlist of environment variables, local models and offline supervision. A filesystem lock prevents overlapping supervisors on the same installation. Process state and persisted heartbeats are separate signals. A stale heartbeat never authorizes signalling an arbitrary PID. Run a single API instance on loopback.
+
+## V2 editing and feedback
+
+Caption edits render to unique paths. After rendering, a short write transaction checks the source and active handoff again, allocates the next candidate version and stores a separate clip with its own QC. Consumers of the captions PUT must follow the returned clip ID. Smart crop refreshes the largest face within long shots and pans between estimates. It can select the wrong face in groups. Review each cut.
+
+The delivery claim checks the prepared media against the nomination and saves its SHA-256 on the submitting event. Score calibration reads the score bound to the plan's handoff before the first attempt. Panel comparisons require the same platform, profile, clip, a pre-submission session and the fingerprint of the verified attempt. The retention baseline uses distinct clips, with only observations recorded before each later submission contributing to its estimate. No score weights change automatically.
 
 ## Runtime
 
@@ -35,7 +41,7 @@ The supervisor and standalone profile pools recheck admission at slot entry. Rev
 
 ## Database
 
-[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0021. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
+[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0022. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
 
 | Revisions | Tables and responsibility |
 |---|---|
@@ -56,10 +62,11 @@ The supervisor and standalone profile pools recheck admission at slot entry. Rev
 | 0019 | auto_sourcing_configs and auto_sourcing_runs store workspace-specific discovery settings and outcomes. |
 | 0020 | content_profiles supplies brand rules and worker admission status for each workspace. |
 | 0021 | publishing_handoffs retains withdrawn history. Partial unique indexes enforce one active handoff per clip and lifecycle. autopilot_events records a human return from queued to awaiting eligibility. |
+| 0022 | delivery_events.media_sha256 binds new submitting events to validated media. Existing rows stay null. |
 
 ## HTTP surface
 
-[OpenAPI](openapi.json) lists all 110 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
+[OpenAPI](openapi.json) lists all 111 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
 
 | Group | Operations |
 |---|---|

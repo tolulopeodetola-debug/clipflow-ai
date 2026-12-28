@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { getActiveProfileSlug } from "@/lib/profile-store";
+import { useEffect, useState } from "react";
 
 import {
   useMutation,
@@ -73,7 +75,21 @@ export function ClipReviewPanel({
 }: Props) {
   const queryClient = useQueryClient();
 
-  const [reason, setReason] = useState("");
+  const draftKey = "clipflow:review:" + getActiveProfileSlug() + ":" + clip.clip_id;
+  const [reason, setReason] = useState(() => {
+    try { return sessionStorage.getItem(draftKey) ?? ""; } catch { return ""; }
+  });
+  const [saved, setSaved] = useState(true);
+  const [reuse, setReuse] = useState(false);
+  const needsReuse = clip.shared_media || clip.rejected_copy;
+  function writeNote(value: string) {
+    setReason(value);
+    try {
+      if (value) sessionStorage.setItem(draftKey, value);
+      else sessionStorage.removeItem(draftKey);
+      setSaved(true);
+    } catch { setSaved(false); }
+  }
 
   const [message, setMessage] = useState("");
 
@@ -99,14 +115,15 @@ export function ClipReviewPanel({
       await submitReviewDecision(
         clip.clip_id,
         action,
-        reason,
+        reason, reuse,
       );
 
       return action;
     },
 
     onSuccess: async (action) => {
-      setReason("");
+      writeNote("");
+      setReuse(false);
 
       const messages = {
         approve: "Clip approved successfully.",
@@ -135,6 +152,7 @@ export function ClipReviewPanel({
 
       await Promise.all([
         queryClient.invalidateQueries({queryKey: ["ops-health"]}),
+        queryClient.invalidateQueries({queryKey: ["approved-clips-for-handoff"]}),
         queryClient.invalidateQueries({queryKey: ["profiles"]}),
         queryClient.invalidateQueries({
           queryKey: ["clip-reviews", clip.clip_id],
@@ -169,6 +187,24 @@ export function ClipReviewPanel({
     mutation.isPending ||
     historyQuery.isPending ||
     historyQuery.isError;
+
+  const cannotApprove = disabled || !qualityPassed || !!clip.duplicate_occupied ||
+    Boolean(needsReuse && (!reason.trim() || !reuse));
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.repeat || e.defaultPrevented || disabled ||
+          currentStatus !== "pending_review" ||
+          (e.target instanceof HTMLElement && e.target.closest("input,textarea,select,video,[contenteditable]"))) return;
+      if (e.code !== "KeyA" && e.code !== "KeyR") return;
+      e.preventDefault();
+      const approve = e.code === "KeyA";
+      if (approve && cannotApprove) return;
+      if (window.confirm((approve ? "Approve " : "Reject ") + clip.title + "?"))
+        mutation.mutate(approve ? "approve" : "reject");
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [mutation, cannotApprove, disabled, currentStatus, clip.title]);
 
   function handleDecision(action: ReviewAction) {
     if (disabled) return;
@@ -208,6 +244,9 @@ export function ClipReviewPanel({
         <p className="text-xs leading-relaxed text-zinc-500">
           Review the video, metadata and quality report
           before approval. Scheduling is a separate step.
+          {!clip.copies && <Link className="mt-2 block text-indigo-300 underline" href={`/reviews?clip=${clip.clip_id}`}>
+            Review copies and source permissions →
+          </Link>}
         </p>
       )}
 
@@ -246,7 +285,7 @@ export function ClipReviewPanel({
             htmlFor="review-reason"
             className="text-xs text-zinc-400"
           >
-            Review notes (optional)
+            Review notes {needsReuse && !clip.duplicate_occupied ? "(required for reuse)" : "(optional)"}
           </label>
 
           <textarea
@@ -256,25 +295,29 @@ export function ClipReviewPanel({
             value={reason}
             disabled={disabled}
             onChange={(event) =>
-              setReason(event.target.value)
+              writeNote(event.target.value)
             }
             placeholder="Add a reason for your decision..."
             className="w-full rounded-lg border border-zinc-700 bg-zinc-950 p-3 text-sm outline-none focus:border-indigo-500 disabled:opacity-50"
           />
 
           <p className="text-right text-xs text-zinc-500">
-            {reason.length}/2000
+            {!saved ? "Draft unavailable · " : reason.length ? "Draft saved in this tab · " : ""}{reason.length}/2000
           </p>
 
         </div>
       )}
 
+      {currentStatus === "pending_review" && needsReuse && !clip.duplicate_occupied &&
+        <label className="flex gap-2 text-xs text-amber-200"><input type="checkbox" checked={reuse} onChange={e=>setReuse(e.target.checked)}/>
+          I reviewed {clip.shared_media ? clip.rejected_copy ? "the previous rejection and use in another profile" : "use in another profile" : "the previous rejection"} and intentionally want to reuse this video.
+        </label>}
       {currentStatus === "pending_review" && (
         <div className="grid grid-cols-2 gap-3">
 
           <button
             type="button"
-            disabled={disabled || !qualityPassed}
+            disabled={cannotApprove}
             onClick={() => handleDecision("approve")}
             className="flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 py-2.5 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
           >

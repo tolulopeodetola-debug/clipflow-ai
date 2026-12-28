@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useOperations } from "@/hooks/use-dashboard";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api/client";
-import { formatStatus } from "@/utils/format";
+import { formatStatus, handoffMessage } from "@/utils/format";
 
 type ConnectionInfo = {
   status: string;
@@ -49,7 +49,7 @@ type Plan = {
 
 type Calendar = {
   destinations: Profile[];
-  handoffs: { id: string; title: string; clip_id: string }[];
+  handoffs: { id: string; title: string; clip_id: string; video_id: string; rights_confirmed: boolean }[];
   plans: Plan[];
 };
 
@@ -127,11 +127,12 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
     queryFn: () => apiRequest<SlotRecommendation>("/distribution/destinations/" + activeDestId + "/recommended-slots"),
     enabled: !accounts && Boolean(activeDestId),
   });
+  const [approvedPage, setApprovedPage] = useState(1);
   const approvedClipsQuery = useQuery({
-    queryKey: ["approved-clips-for-handoff"],
+    queryKey: ["approved-clips-for-handoff", approvedPage],
     queryFn: () =>
-      apiRequest<{ clips: { clip_id: string; video_id: string; title: string; quality_status: string; duration_seconds: number }[] }>(
-        "/clips?review_status=approved&page_size=20"
+      apiRequest<import("./clips/clip-api").ClipList>(
+        "/clips?view=schedule&page_size=20&page=" + approvedPage
       ),
     enabled: !accounts,
     refetchInterval: 30000,
@@ -319,8 +320,10 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
       <Link href="/schedule" className="block text-indigo-300">Open schedule →</Link>
     </> : <>
       {(() => {
-        const handedOffIds = new Set(data.handoffs.map(h => h.clip_id));
-        const readyApproved = (approvedClipsQuery.data?.clips ?? []).filter(c => !handedOffIds.has(c.clip_id));
+        if (approvedClipsQuery.isError) return <p role="alert">Unable to check approved clips.</p>;
+        const result = approvedClipsQuery.data;
+        if (!result) return <p>Checking approvals…</p>;
+        const readyApproved = result.clips;
         if (!readyApproved.length) return null;
         return (
           <section className="space-y-3 rounded-xl border border-indigo-500/30 bg-zinc-900 p-5 text-sm">
@@ -335,13 +338,17 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
               {readyApproved.map(clip => (
                 <div key={clip.clip_id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
                   <div>
-                    <p className="font-medium text-zinc-100">{clip.title}</p>
+                    <Link className="font-medium text-zinc-100 hover:underline" href={`/clips?clip=${clip.clip_id}`}>{clip.title}</Link>
                     <p className="text-xs text-zinc-400">
                       {clip.duration_seconds.toFixed(1)}s · QC {formatStatus(clip.quality_status)}
                     </p>
                   </div>
-                  {ops.data?.legacy_permission_video_ids?.includes(clip.video_id) ?
-                    <Link className="text-amber-300" href="/sources#permissions">Verify source permission →</Link> :
+                  {clip.handoff_blockers?.length ? <div className="max-w-md text-xs text-amber-200">
+                    <p>{clip.handoff_blockers.map(handoffMessage).join(" · ")}</p>
+                    <Link className="mt-1 inline-block underline" href={clip.rights_confirmed ? `/clips?clip=${clip.clip_id}` : `/sources#rights-${clip.video_id}`}>
+                      {clip.rights_confirmed ? "Inspect clip" : "Review source permission"} →
+                    </Link>
+                  </div> :
                   <button
                     type="button"
                     disabled={ownerHandoff.isPending}
@@ -355,11 +362,23 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
                 </div>
               ))}
             </div>
+            {result.total_pages > 1 && <div className="flex items-center justify-between">
+              <button disabled={result.page <= 1} onClick={()=>setApprovedPage(result.page - 1)}>← Previous</button>
+              <span>{result.page} / {result.total_pages}</span>
+              <button disabled={result.page >= result.total_pages} onClick={()=>setApprovedPage(result.page + 1)}>Next →</button>
+            </div>}
           </section>
         );
       })()}
       {!data.destinations.length ? <Link href="/accounts" className="text-indigo-300">Add a destination profile →</Link> :
         !data.handoffs.length ? <p>No clips have passed internal handoff yet. Approve a clip in <Link className="text-indigo-300 underline" href="/reviews">Reviews</Link> or <Link className="text-indigo-300 underline" href="/autopilot">inspect Autopilot →</Link></p> :
+        !data.handoffs.some(h => h.rights_confirmed && (!edit || edit.handoff_id === h.id)) ?
+          <div className="space-y-2 rounded-xl border border-amber-400/20 bg-amber-400/5 p-4 text-sm text-amber-200">
+            <p>Verify source permissions before scheduling these queued clips.</p>
+            {data.handoffs.filter(h => !h.rights_confirmed).map(h =>
+              <Link key={h.id} className="block underline" href={`/sources#rights-${h.video_id}`}>{h.title} →</Link>)}
+            {edit && <button type="button" onClick={() => { preview.reset(); setEdit(null); }}>Stop editing</button>}
+          </div> :
         <form onChange={() => preview.reset()} key={edit?.id ?? "new"} className="grid gap-4 rounded-xl border border-zinc-800 bg-zinc-900 p-5 text-sm md:grid-cols-2" onSubmit={e => {
           e.preventDefault();
           const v = new FormData(e.currentTarget);
@@ -383,7 +402,13 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
               {data.destinations.map(a => <option key={a.id} value={a.id}>{profileLabel(a)}</option>)}
             </select>
           </label>
-          <label>Queued clip<select className={field} name="handoff" disabled={!!edit} defaultValue={edit?.handoff_id}>{data.handoffs.map(h => <option key={h.id} value={h.id}>{h.title}</option>)}</select></label>
+          <label>Queued clip<select className={field} name="handoff" disabled={!!edit} defaultValue={edit?.handoff_id ?? data.handoffs.find(h => h.rights_confirmed)?.id}>
+            {data.handoffs.filter(h => h.rights_confirmed).map(h => <option key={h.id} value={h.id}>{h.title}</option>)}
+          </select></label>
+          {data.handoffs.some(h => !h.rights_confirmed) && <div className="text-xs text-amber-200">
+            {data.handoffs.filter(h => !h.rights_confirmed).map(h =>
+              <Link key={h.id} className="block underline" href={`/sources#rights-${h.video_id}`}>Verify permissions for {h.title} →</Link>)}
+          </div>}
           <label>Time on this device<input required type="datetime-local" className={field} name="time" /></label>
           <div className="flex flex-wrap gap-3 self-end">
             <button value="preview" className={button} disabled={preview.isPending || write.isPending}>Check time</button>
@@ -429,6 +454,8 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
             )}
           </div>
           <p className="text-sm text-zinc-300">{profileLabel(account)} · {formatStatus(p.status)} · {new Date(p.planned_at).toLocaleString(undefined, { timeZone: account.timezone })} {account.timezone}</p>
+          {p.status === "planned" && !handoff.rights_confirmed &&
+            <Link className="block text-sm text-amber-200 underline" href={`/sources#rights-${handoff.video_id}`}>Export blocked. Review source permissions →</Link>}
           {p.status === "planned" && !isVerified && Date.parse(p.planned_at) <= query.dataUpdatedAt &&
             <p className="text-sm text-amber-300">Past due · No verified receipt. Check the destination before retrying.</p>}
           {["Instagram Reels", "Facebook Reels"].includes(account.platform) && p.status === "planned" &&
@@ -437,7 +464,7 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
             <YouTubePreview key={p.updated_at} plan={p} />}
           {["TikTok", "X", "Threads"].includes(account.platform) && p.status === "planned" &&
             <PlatformPreflight key={p.updated_at} plan={p} platform={account.platform} />}
-          {["Instagram Reels", "Threads"].includes(account.platform) && p.status === "planned" && (
+          {["Instagram Reels", "Threads"].includes(account.platform) && p.status === "planned" && handoff.rights_confirmed && (
             <StageMediaControl planId={p.id} configured={Boolean(creds?.r2_s3_media_host_configured)} />
           )}
 
@@ -445,7 +472,7 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
             <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
               {!deliveryState || deliveryState === "retry_wait" ? (
                 <button
-                  disabled={write.isPending || !creds?.live_publishing_enabled}
+                  disabled={write.isPending || !handoff.rights_confirmed || !creds?.live_publishing_enabled}
                   className="rounded-lg bg-emerald-700 px-3 py-1.5 font-medium text-white hover:bg-emerald-600 disabled:opacity-40"
                   title={creds?.live_publishing_enabled ? "Dispatch through delivery journal" : "Set CLIPFLOW_LIVE_PUBLISHING_ENABLED=1 on backend"}
                   onClick={() => {
@@ -493,12 +520,12 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
                 View Live Post ↗
               </a>
             )}
-            {p.status === "planned" && <a href={profileUrl(appConfig.apiBaseUrl.replace(/\/$/, "") + "/distribution/plans/" + p.id + "/download")}>Download MP4</a>}
-            <button disabled={write.isPending} onClick={() => { preview.reset(); setEdit(p); }}>Reschedule</button>
+            {p.status === "planned" && handoff.rights_confirmed && <a href={profileUrl(appConfig.apiBaseUrl.replace(/\/$/, "") + "/distribution/plans/" + p.id + "/download")}>Download MP4</a>}
+            <button disabled={write.isPending || !handoff.rights_confirmed} className="disabled:opacity-40" onClick={() => { preview.reset(); setEdit(p); }}>Reschedule</button>
             {p.status === "planned" && <button disabled={write.isPending} onClick={() => {
               if (window.confirm("Cancel this manual export plan?")) write.mutate({ path: "plans/" + p.id + "/cancel", body: { expected_updated_at: p.updated_at } });
             }}>Cancel plan</button>}
-            <Link href="/clips">Open clip library</Link>
+            <Link href={`/clips?clip=${handoff.clip_id}`}>Inspect clip</Link>
           </div>
         </article>;
       })}

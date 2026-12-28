@@ -26,7 +26,7 @@ export function Sidebar({onNavigate}: {onNavigate?: () => void}) {
     return <Link key={href} href={href} onClick={onNavigate} aria-current={active === href ? "page" : undefined}
       className={`flex items-center gap-3.5 rounded-xl px-3.5 py-3 text-sm font-medium transition-colors ${active === href ? "bg-indigo-400/15 text-indigo-200" : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"}`}>
       <Icon size={18} strokeWidth={1.8}/><span className="flex-1">{title}</span>
-      {href === "/reviews" && !!data?.pending_reviews && <span className="rounded-md bg-indigo-400/15 px-2 py-0.5 text-xs text-indigo-200">{data.pending_reviews}</span>}
+      {href === "/reviews" && !!data?.review_groups && <span className="rounded-md bg-indigo-400/15 px-2 py-0.5 text-xs text-indigo-200">{data.review_groups}</span>}
     </Link>;
   }
   return <aside className="flex h-full w-64 flex-col overflow-y-auto border-r border-white/8 bg-[#101015] px-4 py-6">
@@ -37,7 +37,7 @@ export function Sidebar({onNavigate}: {onNavigate?: () => void}) {
     <nav aria-label="Workspace" className="space-y-1">{navigation.map(item)}</nav>
     <div className="mt-auto pt-10">
       <nav aria-label="Tools" className="space-y-1 border-t border-white/10 py-3">{utilities.map(item)}</nav>
-      <Link href="/#workers" onClick={onNavigate} className="flex items-center gap-3 rounded-xl bg-white/[.04] p-3 text-xs hover:bg-white/10">
+      <Link href="/processing#workers" onClick={onNavigate} className="flex items-center gap-3 rounded-xl bg-white/[.04] p-3 text-xs hover:bg-white/10">
         <Activity size={18} className={issues === 0 ? "text-emerald-400" : "text-amber-300"}/>
         <span><strong className="block font-medium">Worker health</strong>
           <span className="mt-1 block text-zinc-400">{issues == null ? "Awaiting status" : issues ? `${issues} need attention` : "All reporting"}</span>

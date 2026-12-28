@@ -175,7 +175,7 @@ export function SourceLibrary() {
 
             return (
               <div
-                key={video.video_id}
+                key={video.video_id} id={`rights-${video.video_id}`} style={{scrollMarginTop: 92}}
                 className="flex flex-wrap items-center gap-4 p-5"
               >
 

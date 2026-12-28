@@ -2,8 +2,10 @@
 
 import { ClipScoringPanel } from "./clip-scoring-panel";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { ReviewContext } from "./review-context";
 import Link from "next/link";
+import { apiRequest } from "@/lib/api/client";
 
 import { ClipMetadataEditor } from "./clip-metadata-editor";
 
@@ -30,9 +32,10 @@ import {
   type Clip,
   getClips,
   getClipStats,
-  getPreviewUrl,
+  getPreviewUrl, posterUrl,
 } from "./clip-api";
 
+const noClips: Clip[] = [];
 const panel =
   "rounded-xl border border-zinc-800 bg-zinc-900/70";
 
@@ -110,7 +113,7 @@ function ClipCard({
         className="relative flex aspect-[4/5] w-full items-center justify-center bg-zinc-950 disabled:cursor-not-allowed"
         aria-label={`Preview ${clip.title}`}
       >
-        {clip.preview_url && <video aria-hidden muted playsInline preload="metadata" src={getPreviewUrl(clip) + "#t=0.15"} className="absolute inset-0 size-full object-cover opacity-70"/>}
+        {clip.preview_url && <video aria-hidden muted playsInline preload="none" poster={posterUrl(clip)} className="absolute inset-0 size-full object-cover opacity-70"/>}
         <div className="absolute left-3 top-3">
           <StatusBadge status={clip.quality_status} />
         </div>
@@ -402,17 +405,23 @@ export function ClipLibrary({
   const [sortBy, setSortBy] =
     useState(defaultSort);
 
-  const [page, setPage] = useState(1);
+  const [requestedPage, requestPage] = useState(1);
 
-  const [selectedClip, setSelectedClip] =
-    useState<Clip | null>(null);
+  const [selectedClip, setSelectedClip] = useState<Clip | null>(null);
+  const [inspect, setInspect] = useState(!isReviewQueue ? initialClip : undefined);
+  const detail = useQuery({
+    queryKey: ["clip-details", inspect],
+    queryFn: ({signal}) => apiRequest<Clip>("/clips/" + inspect, {signal}),
+    enabled: !!inspect, retry: false,
+  });
+  const previewClip = selectedClip ?? (inspect ? detail.data : undefined);
 
   const [focus, setFocus] = useState(initialClip);
   const [failedPreview, setFailedPreview] = useState<string>();
   const pageSize = 12;
 
   const params = new URLSearchParams({
-    page: String(page),
+    page: String(requestedPage),
     page_size: String(pageSize),
     sort_by: sortBy,
   });
@@ -422,7 +431,8 @@ export function ClipLibrary({
   }
 
   if (isReviewQueue) {
-    params.set("review_status", "pending_review");
+    params.set("view", "review");
+    if (focus) params.set("focus", focus);
   } else if (reviewStatus) {
     params.set("review_status", reviewStatus);
   }
@@ -445,10 +455,44 @@ export function ClipLibrary({
 
   const stats = statsQuery.data;
 
-  const clips = clipsQuery.data?.clips ?? [];
+  const clips = clipsQuery.data?.clips ?? noClips;
 
-  const current = clips.find(c => c.clip_id === focus) ?? clips[0];
+  const [fromEnd, setFromEnd] = useState(false);
+  const current = clips.find(c => c.clip_id === focus) ?? clips[fromEnd ? clips.length - 1 : 0];
+  const page = clipsQuery.data?.page ?? requestedPage;
   const totalPages = clipsQuery.data?.total_pages ?? 0;
+  const setPage = useCallback((next: number, last = false) => {
+    setFocus(undefined);
+    setFromEnd(last);
+    requestPage(next);
+  }, []);
+  const navigateClip = useCallback((step: number) => {
+    const target = clips.indexOf(current) + step;
+    if (target < 0) setPage(page > 1 ? page - 1 : totalPages, true);
+    else if (target >= clips.length) setPage(page < totalPages ? page + 1 : 1);
+    else setFocus(clips[target].clip_id);
+  }, [clips, current, page, totalPages, setPage]);
+  const currentId = current?.clip_id;
+  useEffect(() => {
+    if (!isReviewQueue || !clipsQuery.data) return;
+    const url = new URL(window.location.href);
+    if (currentId) url.searchParams.set("clip", currentId);
+    else url.searchParams.delete("clip");
+    if (url.href !== window.location.href) window.history.replaceState(null, "", url);
+  }, [currentId, isReviewQueue, clipsQuery.data]);
+  useEffect(() => {
+    if (!isReviewQueue || !current) return;
+    function navigate(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.repeat || e.altKey || e.metaKey || e.ctrlKey ||
+          (e.target instanceof HTMLElement && e.target.closest("input,textarea,select,video,[contenteditable]"))) return;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        navigateClip(e.key === "ArrowLeft" ? -1 : 1);
+      }
+    }
+    window.addEventListener("keydown", navigate);
+    return () => window.removeEventListener("keydown", navigate);
+  }, [isReviewQueue, current, navigateClip]);
 
   const refreshing =
     clipsQuery.isFetching || statsQuery.isFetching;
@@ -480,7 +524,7 @@ export function ClipLibrary({
 
           <p className="mt-2 hidden text-sm text-zinc-400 sm:block">
             {isReviewQueue
-              ? "Watch each clip before deciding. Approval keeps it internal."
+              ? "← → Navigate · Alt+A Approve · Alt+R Reject · Decisions stay internal."
               : "Manage your AI-generated short-form content."}
           </p>
         </div>
@@ -550,7 +594,7 @@ export function ClipLibrary({
       )}
 
       <details open={!isReviewQueue} className={`${panel} space-y-4 p-4`}>
-        <summary className="text-sm text-zinc-300">Filters · {clipsQuery.data?.total ?? "…"} clips · {formatStatus(sortBy)}</summary>
+        <summary className="text-sm text-zinc-300">Filters · {clipsQuery.data?.total ?? "…"} {isReviewQueue ? "groups" : "clips"} · {formatStatus(sortBy)}</summary>
 
         <div className="flex flex-wrap items-center gap-3">
 
@@ -706,15 +750,17 @@ export function ClipLibrary({
                 aria-label={current.title} className="max-h-[58vh] w-full object-contain lg:max-h-[68vh]"/> : <p>Preview unavailable</p>}
             </div>
             <div className="mt-3 flex items-center justify-between gap-3 text-sm text-zinc-400">
-              <span>{formatDuration(current.duration_seconds)} · {current.width} × {current.height}</span>
-              <button className="flex items-center gap-1 text-indigo-300 disabled:opacity-40" disabled={clips.length < 2}
-                onClick={() => setFocus(clips[(clips.indexOf(current)+1)%clips.length].clip_id)}>Next clip <ChevronRight size={15}/></button>
+              <button className="flex items-center gap-1 text-indigo-300 disabled:opacity-40" disabled={clips.length < 2 && totalPages < 2}
+                onClick={() => navigateClip(-1)}><ChevronLeft size={15}/> Previous</button>
+              <span>{formatDuration(current.duration_seconds)}</span>
+              <button className="flex items-center gap-1 text-indigo-300 disabled:opacity-40" disabled={clips.length < 2 && totalPages < 2}
+                onClick={() => navigateClip(1)}>Next clip <ChevronRight size={15}/></button>
             </div>
           </section>
           <section key={current.clip_id} className="min-w-0 space-y-4">
             <div className="flex flex-wrap gap-2"><StatusBadge status={current.quality_status}/><StatusBadge status={current.review_status}/></div>
             <h2 className="text-xl font-semibold">{current.title}</h2>
-            <p className="truncate text-xs text-zinc-400">{current.source_filename}</p>
+            <ReviewContext clip={current} choose={setFocus}/>
             {current.preview_url && failedPreview !== current.clip_id ? <ClipReviewPanel clip={current} onUpdated={updated => {
               if (updated.review_status !== "pending_review") {
                 if (clips.length === 1 && page > 1) setPage(page - 1);
@@ -733,13 +779,14 @@ export function ClipLibrary({
             <Link className="text-sm text-indigo-300" href="/clips">Open clip library →</Link>
           </section>
           <section className="min-w-0 lg:col-span-2 2xl:col-span-1">
-            <h2 className="mb-3 font-semibold">In this queue</h2>
+            <h2 className="mb-3 font-semibold">In this queue · {clipsQuery.data?.total} groups</h2>
             <div className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-1">
               {clips.map((clip,i) => <button key={clip.clip_id} aria-pressed={clip === current}
                 className="flex items-center gap-3 rounded-xl border border-white/10 p-3 text-left text-sm text-zinc-300 hover:bg-white/5 aria-pressed:border-indigo-400/60 aria-pressed:bg-indigo-400/10"
                 onClick={() => setFocus(clip.clip_id)}>
                 <span className="text-xs text-indigo-300">{(page-1)*pageSize+i+1}</span>
-                <span className="line-clamp-2">{clip.title}</span>
+                <span className="min-w-0"><span className="line-clamp-2">{clip.title}</span>
+                  {!!clip.copies?.length && <span className="text-xs text-amber-300">{clip.copies.length+1} copies</span>}</span>
               </button>)}
             </div>
           </section>
@@ -771,7 +818,7 @@ export function ClipLibrary({
             <button
               type="button"
               disabled={page <= 1}
-              onClick={() => setPage((current) => current - 1)}
+              onClick={() => setPage(page - 1)}
               className={`${control} disabled:opacity-30`}
               aria-label="Previous page"
             >
@@ -781,7 +828,7 @@ export function ClipLibrary({
             <button
               type="button"
               disabled={page >= totalPages}
-              onClick={() => setPage((current) => current + 1)}
+              onClick={() => setPage(page + 1)}
               className={`${control} disabled:opacity-30`}
               aria-label="Next page"
             >
@@ -792,11 +839,16 @@ export function ClipLibrary({
         </div>
       )}
 
-      {selectedClip && (
+      {inspect && detail.isError && <p role="alert">Clip unavailable in this profile.</p>}
+      {previewClip && (
         <ClipPreview
-          key={selectedClip.clip_id}
-          clip={selectedClip}
-          onClose={() => setSelectedClip(null)}
+          key={previewClip.clip_id}
+          clip={previewClip}
+          onClose={() => {
+            if (inspect) window.history.replaceState(null, "", "/clips");
+            setInspect(undefined);
+            setSelectedClip(null);
+          }}
           onUpdated={(updatedClip) => {
 
             if (
@@ -808,7 +860,7 @@ export function ClipLibrary({
             }
 
             setSelectedClip((current) =>
-              current?.clip_id === updatedClip.clip_id
+              (current ?? previewClip).clip_id === updatedClip.clip_id
                 ? updatedClip
                 : current
             );

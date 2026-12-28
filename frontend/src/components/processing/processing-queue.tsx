@@ -1,5 +1,6 @@
 "use client";
 
+import { WorkerManager } from "./worker-manager";
 import { useState } from "react";
 
 import Link from "next/link";
@@ -290,6 +291,7 @@ export function ProcessingQueue() {
         </div>
       </div>
 
+      <WorkerManager queued={counts[0].value}/>
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
 
         {counts.map((item) => {

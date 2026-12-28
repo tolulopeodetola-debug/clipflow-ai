@@ -29,6 +29,11 @@ type SnapshotRow = {
 };
 
 type Metrics = {
+  editorial: {
+    cuts: {clip_id:string; platform:string; title:string; hook:string|null; score:number|null; duration:number; views:number|null; shares:number|null; retention:number|null; watch_seconds:number|null; source:string}[];
+    duration_groups: {platform:string; band:string; measured:number; posts:number; retention:number|null}[];
+    advice:string[];
+  };
   delivery_states: Record<string, number>;
   awaiting_reconciliation: number;
   verified_posts: number | null;
@@ -193,6 +198,17 @@ export default function Analytics() {
         </div>
       )}
     </section>
+    {data.editorial && <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900 p-5">
+      <h2 className="font-semibold">What holds attention?</h2>
+      {data.editorial.advice.length ? data.editorial.advice.map(line=><p className="text-sm text-indigo-200" key={line}>{line}</p>) :
+        <p className="text-sm text-zinc-400">Compare lengths once two duration groups on the same platform each have at least three verified posts with retention data.</p>}
+      {data.editorial.duration_groups.map(g=><p key={g.platform+g.band} className="text-sm">{g.platform} · {g.band} · {showMetric(g.retention,"%")} average retention · {g.measured} of {g.posts} measured</p>)}
+      {data.editorial.cuts.map((row,i)=><details key={i} className="space-y-2 border-t border-white/10 pt-3 text-sm">
+        <summary>{row.platform} · {row.title} · {showMetric(row.retention,"%")} retention</summary>
+        <p>{row.hook ?? "Opening hook unavailable"}</p>
+        <p className="text-zinc-400">{Math.round(row.duration)}s · Score {showMetric(row.score)} · Views {showMetric(row.views)} · Shares {showMetric(row.shares)} · Watch time {showMetric(row.watch_seconds,"s")} · {formatStatus(row.source)}</p>
+      </details>)}
+    </section>}
     {calibration.data && (
       <section className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">

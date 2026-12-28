@@ -40,6 +40,7 @@ export async function submitReviewDecision(
   clipId: string,
   action: ReviewAction,
   reason?: string,
+  confirmReuse = false,
 ) {
   return apiRequest<unknown>(
     `/clips/${encodeURIComponent(clipId)}/${action}`,
@@ -47,6 +48,7 @@ export async function submitReviewDecision(
       method: "POST",
       body: JSON.stringify({
         reason: reason?.trim() || null,
+        confirm_reuse: action === "approve" && confirmReuse,
       }),
     },
   );

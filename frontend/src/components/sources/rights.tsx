@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api/client";
 import { formatStatus } from "@/utils/format";
@@ -8,6 +8,21 @@ type Rights = { evidence_id: string | null; basis: string | null; content_rights
 const field = "rounded-md border border-zinc-700 bg-zinc-950 p-2 text-sm";
 export function RightsEditor({id, legacy}: {id: string; legacy?: boolean}) {
   const [open, setOpen] = useState(false);
+  const details = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    let frame = 0;
+    function reveal() {
+      if (location.hash !== "#rights-" + id || !details.current) return;
+      details.current.open = true;
+      frame = requestAnimationFrame(() => details.current?.scrollIntoView({block: "center"}));
+    }
+    reveal();
+    window.addEventListener("hashchange", reveal);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("hashchange", reveal);
+    };
+  }, [id]);
   const client = useQueryClient();
   const url = "/operator/videos/" + id + "/rights";
   const query = useQuery({queryKey:["rights", id], queryFn:() => apiRequest<Rights>(url), enabled:open});
@@ -15,12 +30,12 @@ export function RightsEditor({id, legacy}: {id: string; legacy?: boolean}) {
     mutationFn:(body:object) => apiRequest<Rights>(url, {method:"POST", body:JSON.stringify(body)}),
     onSuccess:data => {
       client.setQueryData(["rights", id], data);
-      for (const key of ["operator", "ops-health", "profiles"]) void client.invalidateQueries({queryKey:[key]});
+      for (const key of ["operator", "distribution", "ops-health", "profiles", "clip-library", "clips", "approved-clips-for-handoff"]) void client.invalidateQueries({queryKey:[key]});
     },
     onError:() => void query.refetch(),
   });
   const rights = query.data;
-  return <details className="w-full text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
+  return <details ref={details} className="w-full text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary className="cursor-pointer text-indigo-300">Source rights{legacy && <span className="ml-2 text-amber-300">Evidence required</span>}</summary>
     {open && (query.isError ? <p role="alert">{query.error.message}</p> : !rights ? <p>Checking…</p> :
       <div className="mt-3 space-y-3">

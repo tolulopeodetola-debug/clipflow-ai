@@ -71,6 +71,9 @@ type ContentProfile = {
     permissions_to_verify: number;
     overdue_exports: number;
     pending_reviews: number;
+    review_groups: number;
+    duplicate_records: number;
+    unique_media: number;
     auto_sourcing_enabled: boolean;
     auto_sourcing_inactivity_days: number;
     accounts: ProfileAccount[];
@@ -559,6 +562,10 @@ export default function ProfilesPage() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 grow basis-60">
                   <div className="flex flex-wrap items-center gap-2">
+                    <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-xl text-sm font-bold text-white"
+                      style={{backgroundColor:`hsl(${Array.from(profile.slug).reduce((h,x)=>(h*31+x.charCodeAt(0))%360, 210)} 45% 37%)`}}>
+                      {profile.name.trim().split(/\s+/).slice(0,2).map(word=>word[0]).join("").toUpperCase()}
+                    </span>
                     <h2 className="text-lg font-semibold text-white">{profile.name}</h2>
                     <span className="rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-[11px] text-indigo-300">
                       {profile.category}
@@ -648,7 +655,7 @@ export default function ProfilesPage() {
               <div className="grid grid-cols-2 gap-4 rounded-xl bg-black/25 p-4 text-sm sm:grid-cols-3 xl:grid-cols-6">
                 {[
                   ["Running / queued", (stats.jobs.running ?? 0) + " / " + (stats.jobs.queued ?? 0), "/processing"],
-                  ["Needs review", stats.pending_reviews, "/reviews"],
+                  ["Review groups", stats.review_groups, "/reviews"],
                   ["Approved", stats.approved_clips_count, "/clips"],
                   ["Next export", time(stats.next_export_at), "/schedule"],
                   ["Last verified", time(stats.last_verified_at), "/schedule"],
@@ -658,6 +665,7 @@ export default function ProfilesPage() {
                 </Link>)}
               </div>
               <div className="flex flex-wrap items-center gap-3 text-xs text-amber-300">
+                {stats.duplicate_records > 0 && <Link href="/clips" onClick={jump}>{stats.unique_media} unique videos · {stats.duplicate_records} repeated renders →</Link>}
                 {stats.overdue_exports > 0 && <Link href="/schedule" onClick={jump}>Past due · {stats.overdue_exports} →</Link>}
                 {stats.permissions_to_verify > 0 && <Link href="/sources#permissions" onClick={jump}>{stats.permissions_to_verify} permissions to verify →</Link>}
                 {jobIssues > 0 && <Link href="/processing" onClick={jump}>{jobIssues} failed or interrupted jobs →</Link>}

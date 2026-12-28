@@ -42,11 +42,34 @@ async function checkWorkspace() {
             const video = document.querySelector("video[controls]");
             return video?.src.includes(id) && video.readyState >= 2;
           }, id);
+          await page.locator("#review-reason").fill("Draft for local test");
           await page.getByText("Next clip", {exact: true}).click();
           await page.waitForFunction(id => {
             const video = document.querySelector("video[controls]");
             return video && !video.src.includes(id) && video.readyState >= 2;
           }, id);
+          await page.waitForFunction(id => new URL(location.href).searchParams.get("clip") !== id, id);
+          const next = page.url();
+          await page.reload();
+          await page.waitForFunction(id => document.querySelector("video[controls]")?.src.includes(id),
+            new URL(next).searchParams.get("clip"));
+          await page.getByText("Previous", {exact: true}).click();
+          await page.waitForFunction(id => document.querySelector("video[controls]")?.src.includes(id), id);
+          assert.equal(await page.locator("#review-reason").inputValue(), "Draft for local test");
+          await page.locator("#review-reason").fill("");
+          await page.locator("#review-reason").press("ArrowRight");
+          assert.equal(new URL(page.url()).searchParams.get("clip"), id);
+          const rights = page.getByRole("link", {name: /Review source rights/});
+          if (await rights.count()) {
+            await rights.click();
+            await page.waitForURL("**/sources#rights-*");
+            await page.waitForFunction(() => {
+              const editor = document.querySelector(location.hash)?.querySelector("details[open] form");
+              if (!editor) return false;
+              const bounds = editor.getBoundingClientRect();
+              return bounds.top < innerHeight && bounds.bottom > 0;
+            });
+          }
         }
       }
       console.log("Checked", paths.length, "routes and review navigation at", width, "px");

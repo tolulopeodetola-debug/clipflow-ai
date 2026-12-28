@@ -55,6 +55,10 @@ type Operations = {
   status: string;
   autopilot_enabled: boolean;
   pending_reviews: number;
+  review_groups: number;
+  unique_media: number;
+  duplicate_records: number;
+  unverified_media: number;
   planned_exports: number;
   overdue_exports: number;
   permissions_to_verify: number;

@@ -15,6 +15,12 @@ const API_ROOT = configuredBase
 export const CLIP_API = `${API_ROOT}/api/v1`;
 
 export interface Clip {
+  copies?: {clip_id: string; title: string; review_status: string}[];
+  shared_media?: boolean;
+  rejected_copy?: boolean;
+  duplicate_occupied?: boolean;
+  rights_confirmed?: boolean;
+  handoff_blockers?: string[];
   clip_id: string;
   candidate_id: string;
   video_id: string;
@@ -37,7 +43,14 @@ export interface Clip {
   updated_at: string;
 }
 
+export function posterUrl(clip: Clip) {
+  return profileUrl(CLIP_API + "/clips/" + clip.clip_id + "/poster");
+}
+
 export interface ClipList {
+  review_groups?: number;
+  duplicate_records?: number;
+  unique_media?: number;
   total: number;
   count: number;
   page: number;

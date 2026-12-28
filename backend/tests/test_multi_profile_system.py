@@ -282,6 +282,7 @@ class MultiProfileSystemTests(unittest.TestCase):
             ("POST", f"jobs/{job}/retry"),
             ("GET", f"clips/{clip}/download"),
             ("POST", f"clips/{clip}/approve"),
+            ("POST", f"clips/{clip}/rescore"),
             ("GET", f"clips/{clip}/captions"),
         ]:
             with self.subTest(route=route):

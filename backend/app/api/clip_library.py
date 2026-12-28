@@ -268,3 +268,21 @@ def get_candidates(
         page=page,
         page_size=page_size,
     )
+
+
+@router.post("/clips/{clip_id}/rescore")
+def rescore_clip(clip_id: UUID, db: Session = Depends(get_db)):
+    from app.services.rescore import recover_score
+    return recover_score(db, resolve_scoring_workspace(db), str(clip_id))
+
+
+@router.get("/clips/{clip_id}/editorial-checks")
+def editorial_checks(clip_id: UUID, db: Session = Depends(get_db)):
+    from app.services.editorial_checks import diagnostics
+    return diagnostics(db, resolve_scoring_workspace(db), str(clip_id))
+
+
+@router.post("/clips/{clip_id}/compare-stories")
+def story_comparison(clip_id: UUID, db: Session = Depends(get_db)):
+    from app.services.editorial_checks import compare_stories
+    return compare_stories(db, resolve_scoring_workspace(db), str(clip_id))

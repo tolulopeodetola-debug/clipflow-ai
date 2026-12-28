@@ -34,7 +34,7 @@ def shortlist(db, workspace, platform, now=None):
             .join(Candidate, Candidate.id == ClipAsset.candidate_id)
             .join(ProcessingJob, ProcessingJob.id == Candidate.processing_job_id)
             .join(Video, Video.id == ProcessingJob.video_id)
-            .where(PublishingHandoff.workspace_id == workspace, Video.workspace_id == workspace,
+            .where(PublishingHandoff.withdrawn_at.is_(None), PublishingHandoff.workspace_id == workspace, Video.workspace_id == workspace,
                    ClipAutopilot.human_hold_active.is_(False),
                    ClipAsset.review_status == "approved", ClipAsset.quality_status.in_(
                        ["passed", "passed_with_warnings"])))

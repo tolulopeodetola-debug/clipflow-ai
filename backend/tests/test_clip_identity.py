@@ -109,3 +109,47 @@ class ClipIdentityTests(unittest.TestCase):
         self.assertEqual((page["total"], page["count"], page["total_pages"]), (21, 1, 2))
         self.assertEqual(page["clips"][0]["title"], "Approval 22")
         self.assertIn("media_unavailable", page["clips"][0]["handoff_blockers"])
+
+    def test_missing_assessment_only_uses_local_model_once(self):
+        import json
+        import test_scoring_engine
+        import test_scoring_input_service
+        from app.services import rescore
+        from app.services.scoring_contracts import SCORING_DIMENSIONS
+        from app.models import ClipScore
+        vid = self.db.scalar(select(Video.id))
+        scoreless = self.db.scalar(select(ClipAsset).where(ClipAsset.id.not_in(
+            select(ClipScore.clip_asset_id).where(ClipScore.scoring_stage == "final"))))
+        source = test_scoring_input_service.ScoringInputServiceTests()
+        source.setUp()
+        scoreless.quality_report = source.report
+        (self.root / (vid+".json")).write_text(json.dumps(dict(source.base["transcript_payload"],video_id=vid)))
+        cid = scoreless.id
+        self.db.commit()
+        fixture = test_scoring_engine.ScoringEngineTests()
+        fixture.setUp()
+        def respond(data, **kwargs):
+            self.assertIs(kwargs["client"], rescore.LOCAL_ONLY)
+            return fixture.make_response(data, missing=SCORING_DIMENSIONS)
+        with patch.object(rescore, "TRANSCRIPT_DIR", self.root), patch(
+                "app.services.scoring_engine.request_ai_assessment", side_effect=respond) as model:
+            self.assertTrue(rescore.recover_score(self.db, self.ws, cid)["changed"])
+            self.assertFalse(rescore.recover_score(self.db, self.ws, cid)["changed"])
+            self.assertEqual(model.call_count, 1)
+        self.assertEqual(scoreless.review_status, "pending_review")
+
+    def test_editorial_checks_are_advisory_and_validate_model_ids(self):
+        from fastapi import HTTPException
+        from app.services import editorial_checks as editorial
+        report = editorial.caption_check([
+            dict(text="Quick opening hook", start="0:00:00.0", end="0:00:00.3"),
+            dict(text="Late", start="0:00:06.0", end="0:00:07.0")], 5)
+        self.assertEqual((report["opening"], report["fast"], report["invalid"]), ("Quick opening hook", 1, 1))
+        (self.root / self.b.clip_path).write_bytes(b"y"*self.b.file_size_bytes)
+        with patch.object(editorial, "local_json_chat", return_value={"content":'{"matches":[0,0]}'}) as model:
+            result = editorial.compare_stories(self.db, self.ws, self.a.id)
+            self.assertEqual([m["clip_id"] for m in result["matches"]], [self.b.id])
+            model.return_value = {"content":'{"matches":[-1]}'}
+            with self.assertRaises(HTTPException):
+                editorial.compare_stories(self.db, self.ws, self.a.id)
+        self.assertEqual(self.a.review_status, "pending_review")

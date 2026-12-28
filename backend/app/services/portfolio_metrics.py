@@ -32,3 +32,11 @@ def legacy_permission_ids(db, workspace):
     return db.scalars(select(ranked.c.video_id).where(
         ranked.c.position == 1, ranked.c.revoked.is_(False),
         ranked.c.evidence_reference == "Operator confirmed rights on import")).all()
+
+
+def permission_gaps(db, workspace):
+    from app.models import Video
+    from app.services.content_rights_verification_service import verify_content_rights
+    ids = db.scalars(select(Video.id).where(Video.workspace_id == workspace))
+    return [video for video in ids if not verify_content_rights(
+        db, workspace_id=workspace, video_id=video).confirmed]

@@ -105,6 +105,8 @@ def supervise_profiles(factory, workspaces, concurrency=1, *, cursors=None, **fl
                 cursors[workspace] = handoffs["after"]
 
     with factory.begin() as db:
+        modes = {"autopilot": flags.get("execute_autopilot"), "delivery": flags.get("execute_delivery"),
+                 "lifecycle": flags.get("execute_refill") or flags.get("execute_cleanup_flag")}
         statuses = {}
         for name in ("autopilot", "delivery", "lifecycle"):
             rows = [report.get(name, {}) for report in reports.values()]
@@ -114,7 +116,8 @@ def supervise_profiles(factory, workspaces, concurrency=1, *, cursors=None, **fl
                 cycle_ms=max(row.get("cycle_ms", 0) for row in rows),
                 items_processed=sum(row.get("items", 0) for row in rows),
                 error=f"{failed} affected profiles" if failed else None,
-                metadata={"profiles": len(reports), "affected": failed},
+                metadata={"profiles": len(reports), "affected": failed,
+                          "mode": "execution" if modes[name] else "preview"},
             )
         for ws, report in reports.items():
             statuses[ws] = ("error" if report.get("status") else
@@ -124,7 +127,8 @@ def supervise_profiles(factory, workspaces, concurrency=1, *, cursors=None, **fl
             status="degraded" if any(s != "healthy" for s in statuses.values()) else "healthy",
             cycle_ms=int((monotonic() - start) * 1000),
             items_processed=sum(s == "healthy" for s in statuses.values()),
-            metadata={"concurrency": concurrency, "profiles": statuses},
+            metadata={"concurrency": concurrency, "profiles": statuses,
+                      "mode": "execution" if any(modes.values()) else "preview"},
         )
     return results
 

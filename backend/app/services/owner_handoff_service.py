@@ -89,7 +89,7 @@ def create_owner_direct_handoff(
 
     # Idempotent return if handoff already exists
     existing_handoff = db.scalar(
-        select(PublishingHandoff).where(PublishingHandoff.clip_asset_id == clip.id)
+        select(PublishingHandoff).where(PublishingHandoff.withdrawn_at.is_(None), PublishingHandoff.clip_asset_id == clip.id)
     )
     if existing_handoff is not None:
         lifecycle = db.get(ClipAutopilot, existing_handoff.clip_autopilot_id)
@@ -190,7 +190,7 @@ def create_owner_direct_handoff(
             .limit(1)
         )
         if (approval_event is None or approval_event.actor != "human"
-                or approval_event.created_at != review_decision.created_at):
+                or (approval_event.event_metadata or {}).get("review_decision_id") != review_decision.id):
             base_ver += 1
             approval_event = AutopilotEvent(
                 clip_autopilot_id=lifecycle.id,

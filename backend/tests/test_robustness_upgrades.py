@@ -249,6 +249,7 @@ class RobustnessUpgradeTests(unittest.TestCase):
         )
         clip0_id = base_score.clip_asset_id
         base_score.overall_score = 88.0
+        base_score.created_at = now - timedelta(days=1)
         for idx, (sc_val, views_val, ret_val) in enumerate([(88.0, 9000, 82.0), (72.0, 3200, 61.0), (52.0, 600, 40.0)]):
             if idx == 0:
                 cid = clip0_id
@@ -285,6 +286,7 @@ class RobustnessUpgradeTests(unittest.TestCase):
                         confidence_score=80.0,
                         evidence=base_score.evidence,
                         reasoning="Calibration fixture",
+                        created_at=now - timedelta(days=1),
                         eligibility_status="eligible",
                         blockers=[],
                         model_name="test-model",
@@ -317,6 +319,12 @@ class RobustnessUpgradeTests(unittest.TestCase):
         self.assertGreater(cal["views_correlation"], 0.9)
         self.assertGreater(cal["retention_correlation"], 0.95)
         self.assertEqual(len(cal["tiers"]), 3)
+        # A score generated after the observation cannot predict that observation.
+        base_score.created_at = now
+        self.db.commit()
+        after = self.api.get(OPS_BASE + "calibration").json()
+        self.assertEqual(after["sample_posts"], 2)
+        self.assertEqual(after["status"], "insufficient_data")
 
         # OpenAI transcription provider without API key fails closed with 503
         with patch.dict(os.environ, {"CLIPFLOW_TRANSCRIPTION_PROVIDER": "openai", "OPENAI_API_KEY": ""}):

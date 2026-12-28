@@ -1,3 +1,4 @@
+from uuid import UUID
 from fastapi import APIRouter
 
 from pydantic import BaseModel, Field, StrictBool
@@ -17,6 +18,7 @@ router = APIRouter(
 
 
 class ReviewRequest(BaseModel):
+    duplicate_of: UUID | None = None
     confirm_reuse: StrictBool = False
 
     reason: str | None = Field(
@@ -47,6 +49,7 @@ def reject(
     return reject_clip(
         clip_id,
         request.reason if request else None,
+        duplicate_of=str(request.duplicate_of) if request and request.duplicate_of else None,
     )
 
 

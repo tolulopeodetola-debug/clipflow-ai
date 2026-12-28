@@ -226,7 +226,17 @@ class ClipDeliveryTests(unittest.TestCase):
             0,
         )
 
-    def test_ready_list_includes_approved(self):
+    def test_approval_alone_does_not_enable_export(self):
+        self.approve()
+        self.assertTrue(self.readiness()["ready"])
+        self.assertFalse(self.readiness()["export_ready"])
+        self.assertEqual(delivery.list_publishing_ready()["total"], 0)
+        with self.assertRaises(HTTPException) as exc:
+            delivery.get_download_asset(self.clip_id)
+        self.assertEqual(exc.exception.status_code, 409)
+
+    @patch.object(delivery, "export_readiness", return_value={"export_ready": True})
+    def test_ready_list_includes_approved(self, check):
 
         self.approve()
 
@@ -258,7 +268,8 @@ class ClipDeliveryTests(unittest.TestCase):
             0,
         )
 
-    def test_ready_list_pagination(self):
+    @patch.object(delivery, "export_readiness", return_value={"export_ready": True})
+    def test_ready_list_pagination(self, check):
 
         self.approve()
 
@@ -271,7 +282,8 @@ class ClipDeliveryTests(unittest.TestCase):
         self.assertEqual(result["count"], 0)
         self.assertEqual(result["total_pages"], 1)
 
-    def test_download_asset(self):
+    @patch.object(delivery, "get_publishing_readiness", return_value={"export_ready": True})
+    def test_download_asset(self, check):
 
         result = delivery.get_download_asset(
             self.clip_id

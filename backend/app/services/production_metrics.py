@@ -54,4 +54,5 @@ def production_metrics(db, workspace, now):
         "wait_samples": len(waits),
         "median_processing_seconds": round(median(durations), 2) if durations else None,
         "processing_samples": len(durations),
+        "processing_seconds": round(sum(durations), 2) if durations else None,
     }

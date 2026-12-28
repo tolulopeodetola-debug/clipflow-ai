@@ -55,7 +55,7 @@ def quarantine_if_unanimous_rejection(db, workspace, clip_id, platforms):
     pin = db.get(SourceProtection, video.id)
     if (clip.review_status != "pending_review" or (pin and pin.pinned)
             or quarantine_service.protected(db, workspace, clip)
-            or db.scalar(select(PublishingHandoff.id).where(PublishingHandoff.clip_asset_id == clip_id))):
+            or db.scalar(select(PublishingHandoff.id).where(PublishingHandoff.withdrawn_at.is_(None), PublishingHandoff.clip_asset_id == clip_id))):
         return False
     root = quarantine_service.BACKEND_DIR.resolve()
     path = quarantine_service._safe_resolve(clip.clip_path, root / "storage", root)

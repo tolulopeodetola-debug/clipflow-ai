@@ -7,7 +7,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    JSON,
+    JSON, text,
     String,
     UniqueConstraint,
 )
@@ -29,7 +29,7 @@ class PublishingHandoff(Base):
     """
     Durable internal publishing handoff.
 
-    One handoff per clip asset.
+    One active handoff per clip asset. Withdrawals preserve provenance.
 
     This record does not authorize external publishing
     or represent a successful platform publication.
@@ -38,14 +38,10 @@ class PublishingHandoff(Base):
     __tablename__ = "publishing_handoffs"
 
     __table_args__ = (
-        UniqueConstraint(
-            "clip_asset_id",
-            name="uq_publishing_handoff_clip",
-        ),
-        UniqueConstraint(
-            "clip_autopilot_id",
-            name="uq_publishing_handoff_lifecycle",
-        ),
+        Index("uq_active_handoff_clip", "clip_asset_id", unique=True,
+              sqlite_where=text("withdrawn_at IS NULL"), postgresql_where=text("withdrawn_at IS NULL")),
+        Index("uq_active_handoff_lifecycle", "clip_autopilot_id", unique=True,
+              sqlite_where=text("withdrawn_at IS NULL"), postgresql_where=text("withdrawn_at IS NULL")),
         UniqueConstraint(
             "review_decision_id",
             name="uq_publishing_handoff_review",
@@ -171,6 +167,8 @@ class PublishingHandoff(Base):
         JSON(none_as_null=True),
         nullable=False,
     )
+
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

@@ -284,6 +284,7 @@ def evaluate_database_readiness(
 
         existing_handoff = db.scalars(
             select(PublishingHandoff).where(
+                PublishingHandoff.withdrawn_at.is_(None),
                 PublishingHandoff.clip_asset_id
                 == clip_asset_id
             )

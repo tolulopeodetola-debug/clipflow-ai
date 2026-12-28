@@ -1029,6 +1029,90 @@ class TestAutopilotReadinessIntegration(unittest.TestCase):
         self.assertEqual(len(writes),1)
         self.assertEqual(counters(account,verified_video(self.db,binding,pid))["views"],14)
 
+    def test_withdrawal_never_discards_delivery_activity(self):
+        from app.api.distribution import calendar, Withdrawal, withdraw_handoff
+        from app.models import DeliveryEvent, ExportPlan
+        from fastapi import HTTPException
+        from uuid import UUID
+        _, _, pid = self.due_plan()
+        plan = self.db.get(ExportPlan, pid)
+        identifier = UUID(plan.handoff_id)
+        plan.status = "cancelled"
+        self.db.add(DeliveryEvent(plan_id=pid, sequence=1, attempt=1, state="unknown",
+                                  recorded_at=datetime.now(timezone.utc)))
+        self.db.commit()
+        self.assertFalse(calendar(self.db)["handoffs"][0]["can_withdraw"])
+        self.db.rollback()
+        body = Withdrawal(reason="Attempt to withdraw", confirmed_unpublished=True)
+        with self.assertRaises(HTTPException) as exc:
+            withdraw_handoff(identifier, body, self.db)
+        self.assertEqual(exc.exception.status_code, 409)
+        self.db.rollback()
+        self.assertIsNone(self.db.get(PublishingHandoff, str(identifier)).withdrawn_at)
+
+    def test_withdraw_then_review_and_requeue(self):
+        from app.api.distribution import calendar, cancel, Cancel, Withdrawal, withdraw_handoff, validate_handoff
+        from app.services import clip_review_service as reviews
+        from app.services.replenishment_service import evaluate_refill
+        from app.services.owner_handoff_service import create_owner_direct_handoff
+        from fastapi import HTTPException
+        from uuid import UUID
+        factory, ws, _ = self.due_plan()
+        plan = calendar(self.db)["plans"][0]
+        identifier = UUID(plan["handoff_id"])
+        cid = self.clip.id
+        body = Withdrawal(reason="Review this cut again", confirmed_unpublished=True)
+        self.db.rollback()
+        with self.assertRaises(HTTPException):
+            withdraw_handoff(identifier, body, self.db)
+        self.db.rollback()
+        cancel(UUID(plan["id"]), Cancel(expected_updated_at=plan["updated_at"]), self.db)
+        self.assertTrue(calendar(self.db)["handoffs"][0]["can_withdraw"])
+        self.db.rollback()
+        self.assertTrue(withdraw_handoff(identifier, body, self.db)["changed"])
+        self.assertFalse(withdraw_handoff(identifier, body, self.db)["changed"])
+        self.db.rollback()
+        self.assertFalse(calendar(self.db)["handoffs"])
+        self.assertNotIn("handoffs_unreconciled", evaluate_refill(self.db, ws)["blockers"])
+        self.assertEqual(self.db.get(ClipAsset, cid).review_status, "pending_review")
+        self.db.rollback()
+        with patch.object(reviews, "SessionLocal", factory):
+            reviews.approve_clip(cid, "Verified again")
+        with factory.begin() as db:
+            fresh = create_owner_direct_handoff(db, ws, cid)
+            self.assertNotEqual(fresh["handoff_id"], str(identifier))
+        with factory() as db:
+            self.assertEqual(len(calendar(db)["handoffs"]), 1)
+            with self.assertRaises(HTTPException):
+                validate_handoff(db, ws, db.get(PublishingHandoff, str(identifier)), datetime.now(timezone.utc))
+            validate_handoff(db, ws, db.get(PublishingHandoff, fresh["handoff_id"]), datetime.now(timezone.utc))
+
+    def test_dismiss_duplicate_preserves_valid_plan(self):
+        from app.api.distribution import calendar, validate_handoff
+        from app.services import clip_review_service as reviews, autopilot_media_validation as media
+        from app.services.clip_identity import duplicate_gate
+        from fastapi import HTTPException
+        factory, ws, _ = self.due_plan()
+        clip = self.clip
+        hid = calendar(self.db)["handoffs"][0]["id"]
+        original = media.BACKEND_DIR / clip.clip_path
+        path = original.with_name("second.mp4")
+        path.write_bytes(original.read_bytes())
+        peer = ClipAsset(candidate_id=clip.candidate_id, version=74, title="Copy",
+            clip_path=str(path.relative_to(media.BACKEND_DIR)), file_size_bytes=clip.file_size_bytes,
+            duration_seconds=clip.duration_seconds, quality_status="passed", review_status="pending_review")
+        self.db.add(peer)
+        self.db.flush()
+        cid, other = clip.id, peer.id
+        self.db.commit()
+        with patch.object(reviews, "SessionLocal", factory):
+            with self.assertRaises(HTTPException):
+                reviews.reject_clip(other, duplicate_of=other)
+            reviews.reject_clip(other, duplicate_of=cid)
+        with factory() as db:
+            self.assertIsNone(duplicate_gate(db, db.get(ClipAsset, cid), ws))
+            validate_handoff(db, ws, db.get(PublishingHandoff, hid), datetime.now(timezone.utc))
+
     def test_manual_export_schedule(self):
         from app.api.distribution import Profile, Slot, Cancel, add_profile, calendar, plan, cancel, download
         from fastapi import HTTPException

@@ -337,10 +337,8 @@ def get_clip(clip_id):
                 detail="Clip not found.",
             )
 
-        return serialize_clip(
-            *row,
-            include_quality_report=True,
-        )
+        from app.services.clip_identity import review_details
+        return {**serialize_clip(*row, include_quality_report=True), **review_details(db, row)}
 
 
 def get_clip_stats():

@@ -95,6 +95,28 @@ def evaluate_readiness(clip, candidate, job, video):
     }
 
 
+def export_readiness(db, row, index=None):
+    from app.services.clip_identity import review_details, duplicate_gate
+    from app.services.autopilot_handoff_service import require_latest_human_approval, AutopilotHandoffError
+    result = evaluate_readiness(*row)
+    clip, _, _, video = row
+    details = review_details(db, row, index)
+    issues = list(details["handoff_blockers"])
+    if details["queued"]:
+        try:
+            require_latest_human_approval(db, clip.id)
+        except AutopilotHandoffError:
+            issues.append("human_approval_required")
+        duplicate = duplicate_gate(db, clip, video.workspace_id, index=index)
+        if duplicate:
+            issues.append(duplicate)
+    result.update(export_ready=result["ready"] and not issues,
+                  export_blockers=list(dict.fromkeys(issues)),
+                  content_rights_validation="confirmed" if details["rights_confirmed"] else "blocked",
+                  publishing_authorized=False)
+    return result
+
+
 def get_publishing_readiness(clip_id):
 
     clip_id = normalize_id(clip_id)
@@ -114,7 +136,7 @@ def get_publishing_readiness(clip_id):
                 detail="Clip not found.",
             )
 
-        return evaluate_readiness(*row)
+        return export_readiness(db, row)
 
 
 def list_publishing_ready(
@@ -142,11 +164,12 @@ def list_publishing_ready(
 
         ready_clips = []
 
+        from app.services.clip_identity import Catalogue
+        index = Catalogue(db, rows[0][3].workspace_id, portfolio=True) if rows else None
         for row in rows:
+            readiness = export_readiness(db, row, index)
 
-            readiness = evaluate_readiness(*row)
-
-            if readiness["ready"]:
+            if readiness["export_ready"]:
 
                 item = serialize_clip(*row)
 
@@ -180,6 +203,8 @@ def get_download_asset(clip_id):
 
     clip_id = normalize_id(clip_id)
 
+    if not get_publishing_readiness(clip_id)["export_ready"]:
+        raise HTTPException(409, "Review permissions, approval and scheduling checks before export.")
     path = get_clip_preview_path(clip_id)
 
     return {

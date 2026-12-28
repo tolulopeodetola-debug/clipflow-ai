@@ -66,13 +66,14 @@ def operational_health(db: Session = Depends(get_db)):
     ) or 0 if workspace else 0
     queued_handoffs = db.scalar(
         select(func.count()).select_from(PublishingHandoff).where(
-            PublishingHandoff.workspace_id == workspace
+            PublishingHandoff.withdrawn_at.is_(None), PublishingHandoff.workspace_id == workspace
         )
     ) or 0 if workspace else 0
-    from app.services.portfolio_metrics import export_progress, legacy_permission_ids
+    from app.services.portfolio_metrics import export_progress, legacy_permission_ids, permission_gaps
     progress = export_progress(db, workspace, now)
     pending_ids = legacy_permission_ids(db, workspace)
-    permissions = len(pending_ids)
+    gaps = permission_gaps(db, workspace)
+    permissions = len(gaps)
     total_destinations = db.scalar(
         select(func.count()).select_from(Destination).where(Destination.workspace_id == workspace)
     ) or 0 if workspace else 0
@@ -95,7 +96,7 @@ def operational_health(db: Session = Depends(get_db)):
         "attention_count": issues,
         "overdue_exports": progress["overdue_exports"],
         "permissions_to_verify": permissions,
-        "legacy_permission_video_ids": pending_ids,
+        "legacy_permission_video_ids": pending_ids, "permission_gap_ids": gaps,
         "as_of": now,
         "schema_revision": rev,
         "autopilot_configured": policy is not None,
@@ -159,7 +160,7 @@ def analytics(db: Session = Depends(get_db)):
         "reviews": grouped(db, ClipAsset.review_status, clips),
         **production_metrics(db, workspace, now),
         "handoffs": db.scalar(select(func.count()).select_from(PublishingHandoff)
-                             .where(PublishingHandoff.workspace_id == workspace)),
+                             .where(PublishingHandoff.withdrawn_at.is_(None), PublishingHandoff.workspace_id == workspace)),
         "duplicate_sources": db.scalar(select(func.count()).select_from(SourceEntry)
             .where(SourceEntry.workspace_id == workspace, SourceEntry.status == "duplicate")),
         **delivery_summary(db, workspace),

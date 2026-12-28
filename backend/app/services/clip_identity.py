@@ -81,13 +81,15 @@ class Catalogue:
     """Index validated media by length then bytes. Never serialize another profile's rows."""
     def __init__(self, db, workspace, size=None, *, portfolio=False):
         self.workspace = workspace
+        self.dismissals = {}
+        self.db = db
         self.local = {}
         self.keys = {}
         self.copies = defaultdict(list)
         self.shared = set()
         self.missing = set()
         self.handed = set(db.scalars(select(PublishingHandoff.clip_asset_id).where(
-            PublishingHandoff.workspace_id == workspace)))
+            PublishingHandoff.withdrawn_at.is_(None), PublishingHandoff.workspace_id == workspace)))
         query = clip_query().where(ProcessingJob.status == "completed",
                                    ClipAsset.quality_status.in_(["passed", "passed_with_warnings"]))
         if size is not None:
@@ -128,10 +130,22 @@ class Catalogue:
     def siblings(self, clip_id):
         return [c for c in self.copies.get(self.key(clip_id), ()) if c.id != clip_id]
 
+    def rejections(self, clip_id):
+        for clip in self.siblings(clip_id):
+            if clip.review_status != "rejected":
+                continue
+            if clip.id not in self.dismissals:
+                last = self.db.scalar(select(ReviewDecision).where(ReviewDecision.clip_asset_id == clip.id)
+                    .order_by(ReviewDecision.created_at.desc(), ReviewDecision.id.desc()).limit(1))
+                self.dismissals[clip.id] = (last.reviewer_identifier if last and last.decision == "rejected"
+                                              and last.reviewer_type == "human" else None)
+            if self.dismissals[clip.id] != "owner:duplicate:" + clip_id:
+                yield clip
+
     def conflict(self, clip_id):
         peers = self.siblings(clip_id)
         occupied = any(c.review_status == "approved" or c.id in self.handed for c in peers)
-        rejected = any(c.review_status == "rejected" for c in peers)
+        rejected = any(self.rejections(clip_id))
         shared = self.key(clip_id) in self.shared
         return occupied, rejected, shared
 
@@ -162,17 +176,53 @@ def duplicate_gate(db, clip, workspace, *, automated=False, approving=False, rea
                              .order_by(ReviewDecision.created_at.desc(), ReviewDecision.id.desc()).limit(1))
         if (not decision or decision.decision != "approved" or decision.reviewer_type != "human"
                 or decision.reviewer_identifier != index.reuse_identifier(clip.id) or not decision.reason
-                or any(c.review_status == "rejected" and c.updated_at >= decision.created_at
-                       for c in index.siblings(clip.id))):
+                or any(c.updated_at >= decision.created_at for c in index.rejections(clip.id))):
             return "reopen_and_confirm_intentional_reuse"
     return None
 
 
-def grouped_page(db, query, workspace, page, page_size, focus, schedule):
+def review_details(db, row, index=None):
     from app.services.clip_library_service import serialize_clip
     from app.services.content_rights_verification_service import verify_content_rights
     from app.models import ClipScore, ClipAutopilot
 
+    workspace = row[3].workspace_id
+    identifier = row[0].id
+    index = index or Catalogue(db, workspace, row[0].file_size_bytes, portfolio=True)
+    clip, candidate, job, video = row
+    payload = serialize_clip(*row)
+    rights = verify_content_rights(db, workspace_id=workspace, video_id=video.id)
+    occupied, rejected, shared = index.conflict(identifier)
+    blockers = list(rights.blockers)
+    if media_path(clip, candidate, job) is None or identifier in index.missing:
+        blockers.append("media_unavailable")
+    if db.scalar(select(ClipAutopilot.human_hold_active).where(ClipAutopilot.clip_asset_id == identifier)):
+        blockers.append("human_hold")
+    if not db.scalar(select(ClipScore.id).where(ClipScore.clip_asset_id == identifier,
+                                               ClipScore.scoring_stage == "final").limit(1)):
+        blockers.append("final_score_missing")
+    if occupied:
+        blockers.append("identical_clip_already_approved_or_queued")
+    if clip.review_status == "approved" and identifier not in index.handed:
+        from app.services.autopilot_handoff_service import require_latest_human_approval, AutopilotHandoffError
+        try:
+            require_latest_human_approval(db, identifier)
+        except AutopilotHandoffError:
+            blockers.append("human_approval_required")
+        if not occupied:
+            gate = duplicate_gate(db, clip, workspace, index=index)
+            if gate:
+                blockers.append(gate)
+    payload.update(
+        queued=identifier in index.handed, copies=[dict(clip_id=c.id, title=c.title, review_status=c.review_status)
+                for c in index.siblings(identifier)],
+        shared_media=shared, rejected_copy=rejected, duplicate_occupied=occupied,
+        rights_confirmed=rights.confirmed, handoff_blockers=blockers,
+    )
+    return payload
+
+
+def grouped_page(db, query, workspace, page, page_size, focus, schedule):
     index = Catalogue(db, workspace, portfolio=True)
     ids = db.scalars(query.with_only_columns(ClipAsset.id, maintain_column_froms=True))
     groups = {}
@@ -193,36 +243,7 @@ def grouped_page(db, query, workspace, page, page_size, focus, schedule):
         if not row:
             row = db.execute(clip_query().where(ClipAsset.id == identifier,
                                                 Video.workspace_id == workspace)).one()
-        clip, candidate, job, video = row
-        payload = serialize_clip(*row)
-        rights = verify_content_rights(db, workspace_id=workspace, video_id=video.id)
-        occupied, rejected, shared = index.conflict(identifier)
-        blockers = list(rights.blockers)
-        if media_path(clip, candidate, job) is None or identifier in index.missing:
-            blockers.append("media_unavailable")
-        if db.scalar(select(ClipAutopilot.human_hold_active).where(ClipAutopilot.clip_asset_id == identifier)):
-            blockers.append("human_hold")
-        if not db.scalar(select(ClipScore.id).where(ClipScore.clip_asset_id == identifier,
-                                                   ClipScore.scoring_stage == "final").limit(1)):
-            blockers.append("final_score_missing")
-        if occupied:
-            blockers.append("identical_clip_already_approved_or_queued")
-        if schedule:
-            from app.services.autopilot_handoff_service import require_latest_human_approval, AutopilotHandoffError
-            try:
-                require_latest_human_approval(db, identifier)
-            except AutopilotHandoffError:
-                blockers.append("human_approval_required")
-            if not occupied:
-                gate = duplicate_gate(db, clip, workspace, index=index)
-                if gate:
-                    blockers.append(gate)
-        payload.update(
-            copies=[dict(clip_id=c.id, title=c.title, review_status=c.review_status)
-                    for c in index.siblings(identifier)],
-            shared_media=shared, rejected_copy=rejected, duplicate_occupied=occupied,
-            rights_confirmed=rights.confirmed, handoff_blockers=blockers,
-        )
+        payload = review_details(db, row, index)
         clips.append(payload)
     return dict(page=page, page_size=page_size, total_pages=pages, total=len(groups),
                 count=len(clips), clips=clips, **index.summary())

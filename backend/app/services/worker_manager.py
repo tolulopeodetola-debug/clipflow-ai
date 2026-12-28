@@ -28,10 +28,12 @@ class ManagedWorker:
         self.slots = 1
         self.restarts = 0
         self.generation = 0
+        self.last_exit = None
 
     def snapshot(self):
         with self.lock:
-            return dict(status=self.status, slots=self.slots, restarts=self.restarts)
+            return dict(status=self.status, slots=self.slots, restarts=self.restarts,
+                        last_exit=self.last_exit)
 
     def _launch(self):
         try:
@@ -51,6 +53,8 @@ class ManagedWorker:
             if process is not self.child:
                 return
             self.child = None
+            if isinstance(code, int) and code and self.status not in {"stopping", "restarting"}:
+                self.last_exit = code
             if self.status == "stopping":
                 self.status = "stopped"
             elif self.status == "restarting":
@@ -77,6 +81,7 @@ class ManagedWorker:
             if action == "start":
                 if self.child or self.status == "recovering":
                     raise ValueError("Worker is already managed.")
+                self.last_exit = None
                 self.restarts, self.slots = 0, slots
                 self._launch()
             elif action in {"stop", "restart"}:

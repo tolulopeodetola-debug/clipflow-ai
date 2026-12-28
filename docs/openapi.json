@@ -1422,6 +1422,129 @@
         }
       }
     },
+    "/api/v1/clips/{clip_id}/rescore": {
+      "post": {
+        "tags": [
+          "Clip Library"
+        ],
+        "summary": "Rescore Clip",
+        "operationId": "rescore_clip_api_v1_clips__clip_id__rescore_post",
+        "parameters": [
+          {
+            "name": "clip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Clip Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/clips/{clip_id}/editorial-checks": {
+      "get": {
+        "tags": [
+          "Clip Library"
+        ],
+        "summary": "Editorial Checks",
+        "operationId": "editorial_checks_api_v1_clips__clip_id__editorial_checks_get",
+        "parameters": [
+          {
+            "name": "clip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Clip Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/clips/{clip_id}/compare-stories": {
+      "post": {
+        "tags": [
+          "Clip Library"
+        ],
+        "summary": "Story Comparison",
+        "operationId": "story_comparison_api_v1_clips__clip_id__compare_stories_post",
+        "parameters": [
+          {
+            "name": "clip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Clip Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/clips/{clip_id}/approve": {
       "post": {
         "tags": [
@@ -3695,6 +3818,58 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/distribution/handoffs/{handoff_id}/withdraw": {
+      "post": {
+        "tags": [
+          "Manual export planning"
+        ],
+        "summary": "Withdraw Handoff",
+        "description": "Reopen only an unused handoff. Serialize against plan creation and delivery claims.",
+        "operationId": "withdraw_handoff_api_v1_distribution_handoffs__handoff_id__withdraw_post",
+        "parameters": [
+          {
+            "name": "handoff_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Handoff Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Withdrawal"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -6199,6 +6374,18 @@
       },
       "ReviewRequest": {
         "properties": {
+          "duplicate_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duplicate Of"
+          },
           "confirm_reuse": {
             "type": "boolean",
             "title": "Confirm Reuse",
@@ -6763,6 +6950,27 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "Withdrawal": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 3,
+            "title": "Reason"
+          },
+          "confirmed_unpublished": {
+            "type": "boolean",
+            "title": "Confirmed Unpublished"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason",
+          "confirmed_unpublished"
+        ],
+        "title": "Withdrawal"
       },
       "WorkerCommand": {
         "properties": {

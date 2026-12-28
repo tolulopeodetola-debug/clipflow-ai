@@ -33,6 +33,8 @@ from app.services.scoring_prompt import (
 )
 
 
+LOCAL_ONLY = object()
+
 DEFAULT_SCORING_MODEL = "gpt-4.1-mini"
 
 SCORING_ENGINE_VERSION = "1.0"
@@ -160,7 +162,7 @@ def request_ai_assessment(
             "Scoring model cannot be empty."
         )
 
-    if client is None and local_enabled():
+    if client is LOCAL_ONLY or (client is None and local_enabled()):
         try:
             local_res = local_json_chat(
                 messages,

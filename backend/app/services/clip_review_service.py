@@ -84,7 +84,7 @@ def apply_review(
     clip_id: str,
     decision: str,
     reason: str | None = None,
-    *, confirm_reuse=False,
+    *, confirm_reuse=False, duplicate_of=None,
 ):
 
     clip_id = normalize_id(clip_id)
@@ -176,6 +176,15 @@ def apply_review(
             }[decision]
 
             reviewer = None
+            if decision == "rejected" and duplicate_of:
+                from app.services.clip_identity import Catalogue
+                index = Catalogue(db, video.workspace_id, clip.file_size_bytes)
+                if not any(peer.id == duplicate_of and peer.review_status == "approved"
+                           for peer in index.siblings(clip.id)):
+                    raise HTTPException(409, "The approved copy has changed. Refresh before dismissing.")
+                reviewer = "owner:duplicate:" + duplicate_of
+                reason = reason or "Dismissed a duplicate of an approved render."
+
             if decision == "approved":
                 from app.services.clip_identity import Catalogue, duplicate_gate
                 index = Catalogue(db, video.workspace_id, clip.file_size_bytes, portfolio=True)
@@ -262,12 +271,13 @@ def approve_clip(
 def reject_clip(
     clip_id: str,
     reason: str | None = None,
+    *, duplicate_of=None,
 ):
 
     return apply_review(
         clip_id,
         "rejected",
-        reason,
+        reason, duplicate_of=duplicate_of,
     )
 
 

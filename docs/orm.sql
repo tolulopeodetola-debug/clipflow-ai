@@ -56,6 +56,8 @@ CREATE INDEX ix_sources_video ON source_entries (workspace_id, video_id);
 CREATE INDEX ix_videos_status ON videos (status);
 CREATE INDEX ix_videos_workspace_id ON videos (workspace_id);
 CREATE UNIQUE INDEX ix_workspaces_slug ON workspaces (slug);
+CREATE UNIQUE INDEX uq_active_handoff_clip ON publishing_handoffs (clip_asset_id) WHERE withdrawn_at IS NULL;
+CREATE UNIQUE INDEX uq_active_handoff_lifecycle ON publishing_handoffs (clip_autopilot_id) WHERE withdrawn_at IS NULL;
 CREATE UNIQUE INDEX uq_autopilot_policy_active_workspace ON autopilot_policies (workspace_id) WHERE is_active = 1;
 CREATE UNIQUE INDEX uq_clip_scores_final_identity ON clip_scores (clip_asset_id, policy_id) WHERE scoring_stage = 'final';
 CREATE UNIQUE INDEX uq_clip_scores_preliminary_identity ON clip_scores (candidate_id, policy_id) WHERE scoring_stage = 'preliminary';
@@ -112,7 +114,7 @@ CREATE TABLE autopilot_events (
 	CONSTRAINT ck_autopilot_event_actor CHECK (actor IN ('human', 'automation', 'system')), 
 	CONSTRAINT ck_autopilot_event_event CHECK (event IN ('eligibility_passed', 'eligibility_failed', 'reevaluate', 'human_hold', 'human_release', 'human_release_approved', 'human_reject', 'human_reopen', 'human_approve', 'automatic_approve', 'request_handoff', 'handoff_completed', 'handoff_cancelled')), 
 	CONSTRAINT ck_autopilot_event_state_changed CHECK (previous_state != new_state), 
-	CONSTRAINT ck_autopilot_event_transition CHECK ((event = 'eligibility_passed' AND actor = 'system' AND previous_state IN ('awaiting_eligibility', 'blocked') AND new_state = 'pending_review') OR (event = 'eligibility_failed' AND actor = 'system' AND previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review') AND new_state = 'blocked') OR (event = 'reevaluate' AND actor = 'system' AND previous_state IN ('blocked') AND new_state = 'awaiting_eligibility') OR (event = 'human_hold' AND actor = 'human' AND previous_state IN ('approved', 'awaiting_eligibility', 'blocked', 'handoff_pending', 'pending_review') AND new_state = 'held') OR (event = 'human_release' AND actor = 'human' AND previous_state IN ('held') AND new_state = 'awaiting_eligibility') OR (event = 'human_release_approved' AND actor = 'human' AND previous_state IN ('held') AND new_state = 'approved') OR (event = 'human_reject' AND actor = 'human' AND previous_state IN ('awaiting_eligibility', 'blocked', 'held', 'pending_review') AND new_state = 'rejected') OR (event = 'human_reopen' AND actor = 'human' AND previous_state IN ('approved', 'handoff_pending', 'rejected') AND new_state = 'awaiting_eligibility') OR (event = 'human_approve' AND actor = 'human' AND previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review') AND new_state = 'approved') OR (event = 'automatic_approve' AND actor = 'automation' AND previous_state IN ('pending_review') AND new_state = 'approved') OR (event = 'request_handoff' AND actor = 'system' AND previous_state IN ('approved') AND new_state = 'handoff_pending') OR (event = 'handoff_completed' AND actor = 'system' AND previous_state IN ('handoff_pending', 'queued') AND new_state = 'queued') OR (event = 'handoff_cancelled' AND actor = 'system' AND previous_state IN ('handoff_pending') AND new_state = 'approved')), 
+	CONSTRAINT ck_autopilot_event_transition CHECK ((event = 'eligibility_passed' AND actor = 'system' AND previous_state IN ('awaiting_eligibility', 'blocked') AND new_state = 'pending_review') OR (event = 'eligibility_failed' AND actor = 'system' AND previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review') AND new_state = 'blocked') OR (event = 'reevaluate' AND actor = 'system' AND previous_state IN ('blocked') AND new_state = 'awaiting_eligibility') OR (event = 'human_hold' AND actor = 'human' AND previous_state IN ('approved', 'awaiting_eligibility', 'blocked', 'handoff_pending', 'pending_review') AND new_state = 'held') OR (event = 'human_release' AND actor = 'human' AND previous_state IN ('held') AND new_state = 'awaiting_eligibility') OR (event = 'human_release_approved' AND actor = 'human' AND previous_state IN ('held') AND new_state = 'approved') OR (event = 'human_reject' AND actor = 'human' AND previous_state IN ('awaiting_eligibility', 'blocked', 'held', 'pending_review') AND new_state = 'rejected') OR (event = 'human_reopen' AND actor = 'human' AND previous_state IN ('approved', 'handoff_pending', 'rejected') AND new_state = 'awaiting_eligibility') OR (event = 'human_approve' AND actor = 'human' AND previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review') AND new_state = 'approved') OR (event = 'automatic_approve' AND actor = 'automation' AND previous_state IN ('pending_review') AND new_state = 'approved') OR (event = 'request_handoff' AND actor = 'system' AND previous_state IN ('approved') AND new_state = 'handoff_pending') OR (event = 'handoff_completed' AND actor = 'system' AND previous_state IN ('handoff_pending', 'queued') AND new_state = 'queued') OR (event = 'handoff_cancelled' AND actor = 'system' AND previous_state IN ('handoff_pending') AND new_state = 'approved') OR (event = 'human_reopen' AND actor = 'human' AND previous_state = 'queued' AND new_state = 'awaiting_eligibility')),
 	FOREIGN KEY(clip_autopilot_id) REFERENCES clip_autopilots (id) ON DELETE CASCADE
 );
 CREATE TABLE autopilot_policies (
@@ -563,10 +565,9 @@ CREATE TABLE publishing_handoffs (
 	lifecycle_version INTEGER NOT NULL, 
 	policy_snapshot JSON NOT NULL, 
 	readiness_snapshot JSON NOT NULL, 
+	withdrawn_at DATETIME,
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	CONSTRAINT uq_publishing_handoff_clip UNIQUE (clip_asset_id), 
-	CONSTRAINT uq_publishing_handoff_lifecycle UNIQUE (clip_autopilot_id), 
 	CONSTRAINT uq_publishing_handoff_review UNIQUE (review_decision_id), 
 	CONSTRAINT uq_publishing_handoff_approval_event UNIQUE (approval_event_id), 
 	CONSTRAINT ck_publishing_handoff_approval_origin CHECK (approval_origin IN ('human', 'automation')), 

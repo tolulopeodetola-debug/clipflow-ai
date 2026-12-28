@@ -433,6 +433,7 @@ def score_calibration(db, workspace: str) -> dict:
                 ClipScore.clip_asset_id == snap.clip_asset_id,
                 ClipScore.scoring_stage == "final",
                 ClipScore.overall_score.is_not(None),
+                ClipScore.created_at <= snap.observed_at,
             )
             .order_by(ClipScore.created_at.desc())
             .limit(1)
@@ -489,16 +490,17 @@ def score_calibration(db, workspace: str) -> dict:
 
 def editorial_feedback(db, workspace):
     """Per-platform comparisons from the latest available observation of each verified post."""
-    from app.models import ClipScore
+    from app.models import ClipScore, PanelSession, DeliveryEvent
     from app.services.clip_library_service import clip_query
 
     latest = _latest_snapshots_per_plan(db, workspace)
     if not latest:
-        return {"cuts": [], "duration_groups": [], "advice": []}
+        return {"cuts": [], "duration_groups": [], "advice": [], "panels": []}
     clips = {row[0].id: row for row in db.execute(clip_query().where(
         Video.workspace_id == workspace, ClipAsset.id.in_([row.clip_asset_id for row in latest])))}
     groups = defaultdict(list)
     cuts = []
+    panel_pairs = defaultdict(list)
     for row in latest:
         if row.clip_asset_id not in clips:
             continue
@@ -507,6 +509,15 @@ def editorial_feedback(db, workspace):
         score = db.scalar(select(ClipScore.overall_score).where(
             ClipScore.clip_asset_id == clip.id, ClipScore.scoring_stage == "final",
             ClipScore.created_at <= row.observed_at).order_by(ClipScore.created_at.desc()).limit(1))
+        first_attempt = db.scalar(select(func.min(DeliveryEvent.recorded_at)).where(
+            DeliveryEvent.plan_id == row.plan_id, DeliveryEvent.state == "submitting"))
+        if first_attempt and row.retention_pct is not None:
+            panel = db.scalar(select(PanelSession).where(PanelSession.workspace_id == workspace,
+                PanelSession.clip_asset_id == clip.id, PanelSession.platform == row.platform,
+                PanelSession.media_sha256.is_not(None), PanelSession.created_at <= first_attempt)
+                .order_by(PanelSession.created_at.desc()).limit(1))
+            if panel:
+                panel_pairs[row.platform].append((panel.average_score, row.retention_pct))
         item = dict(clip_id=clip.id, title=clip.title, hook=moment.hook, platform=row.platform,
                     duration=duration, score=score, retention=row.retention_pct, views=row.views,
                     shares=row.shares, watch_seconds=row.watch_time_seconds, source=row.source)
@@ -530,4 +541,7 @@ def editorial_feedback(db, workspace):
             if gap > 0:
                 advice.append(f"{platform} · Test another {top['band']} cut. Average retention was "
                               f"{gap} percentage points higher than {runner['band']} in this sample.")
-    return {"cuts": cuts[:12], "duration_groups": results, "advice": advice}
+    panels = [dict(platform=platform, samples=len(pairs),
+                   correlation=_pearson([x for x, _ in pairs], [y for _, y in pairs]) if len(pairs) >= 5 else None)
+              for platform, pairs in sorted(panel_pairs.items())]
+    return {"cuts": cuts[:12], "duration_groups": results, "advice": advice, "panels": panels}

@@ -88,6 +88,7 @@ def verify_existing_handoff(
 
     if (
         lifecycle is None
+        or record.withdrawn_at is not None
         or record.workspace_id != workspace_id
         or record.clip_asset_id != clip.id
         or record.clip_autopilot_id != lifecycle.id
@@ -267,6 +268,7 @@ def create_publishing_handoff(
 
         existing = db.scalars(
             select(PublishingHandoff).where(
+                PublishingHandoff.withdrawn_at.is_(None),
                 PublishingHandoff.clip_asset_id
                 == clip_asset_id
             )

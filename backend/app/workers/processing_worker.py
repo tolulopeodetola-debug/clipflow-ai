@@ -146,7 +146,7 @@ def processing_health(concurrency):
         try:
             with SessionLocal.begin() as db:
                 record_heartbeat(db, "processing", status=status,
-                                 metadata={"concurrency": concurrency})
+                                 metadata={"concurrency": concurrency, "mode": "execution"})
         except Exception:
             logger.exception("Cannot update processing heartbeat")
 

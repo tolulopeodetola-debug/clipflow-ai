@@ -154,7 +154,7 @@ def quarantine_clip(
     pin = db.get(SourceProtection, video.id)
     if pin and pin.pinned:
         raise QuarantineError("Source video is pinned and cannot be moved to quarantine.")
-    if db.scalar(select(PublishingHandoff.id).where(PublishingHandoff.clip_asset_id == clip.id)):
+    if db.scalar(select(PublishingHandoff.id).where(PublishingHandoff.withdrawn_at.is_(None), PublishingHandoff.clip_asset_id == clip.id)):
         raise QuarantineError("Clip has a durable publishing handoff and cannot be quarantined.")
 
     existing = db.scalar(
@@ -335,7 +335,7 @@ def execute_quarantine_purge(
     for record, clip, video in rows:
         if (protected(db,workspace,clip) or clip.review_status!="rejected"
                 or clip.clip_path != record.quarantine_clip_path or video.workspace_id!=workspace
-                or db.scalar(select(PublishingHandoff.id).where(PublishingHandoff.clip_asset_id==clip.id))):
+                or db.scalar(select(PublishingHandoff.id).where(PublishingHandoff.withdrawn_at.is_(None), PublishingHandoff.clip_asset_id==clip.id))):
             continue
         if now < max(_as_utc(record.delete_after_at),_as_utc(record.quarantined_at)+timedelta(days=30)):
             continue

@@ -89,7 +89,7 @@ def get_clip_captions(db, clip_id: str) -> dict:
         idx += 1
 
     has_handoff = bool(
-        db.scalar(select(PublishingHandoff.id).where(PublishingHandoff.clip_asset_id == clip.id))
+        db.scalar(select(PublishingHandoff.id).where(PublishingHandoff.withdrawn_at.is_(None), PublishingHandoff.clip_asset_id == clip.id))
     )
     return {
         "clip_id": clip.id,
@@ -127,7 +127,7 @@ def update_captions_and_rerender(
     clip, candidate, job, video = _load_clip_context(db, clip_id)
 
     has_handoff = db.scalar(
-        select(PublishingHandoff.id).where(PublishingHandoff.clip_asset_id == clip.id)
+        select(PublishingHandoff.id).where(PublishingHandoff.withdrawn_at.is_(None), PublishingHandoff.clip_asset_id == clip.id)
     )
     if has_handoff:
         raise HTTPException(

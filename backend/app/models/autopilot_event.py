@@ -68,6 +68,9 @@ def transition_rules_sql():
             ")"
         )
 
+    # The withdrawal service validates all plans and receipts under the queue lock.
+    clauses.append("(event = 'human_reopen' AND actor = 'human' AND previous_state = 'queued' "
+                   "AND new_state = 'awaiting_eligibility')")
     return " OR ".join(clauses)
 
 

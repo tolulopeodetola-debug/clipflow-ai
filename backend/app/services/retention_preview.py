@@ -21,7 +21,7 @@ def retention_preview(db, workspace, preferences, pins, now):
             reasons[vid].add("failed_attempt")
     records = (clip_query().outerjoin(ClipAutopilot, ClipAutopilot.clip_asset_id == ClipAsset.id)
                .outerjoin(PublishingHandoff, (PublishingHandoff.clip_asset_id == ClipAsset.id)
-                          & (PublishingHandoff.workspace_id == workspace))
+                          & PublishingHandoff.withdrawn_at.is_(None) & (PublishingHandoff.workspace_id == workspace))
                .outerjoin(ExportPlan, (ExportPlan.handoff_id == PublishingHandoff.id)
                           & (ExportPlan.status == "planned")
                           & ExportPlan.destination_id.in_(select(Destination.id).where(

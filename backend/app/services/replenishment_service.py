@@ -140,7 +140,7 @@ def evaluate_refill(db, workspace: str, now: datetime | None = None, *, upload_d
         blockers.append("export_plans_pending")
 
     handoff_ids = db.scalars(
-        select(PublishingHandoff.id).where(PublishingHandoff.workspace_id == workspace)
+        select(PublishingHandoff.id).where(PublishingHandoff.withdrawn_at.is_(None), PublishingHandoff.workspace_id == workspace)
     ).all()
     if handoff_ids:
         verified_handoffs = set(

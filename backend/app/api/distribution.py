@@ -182,7 +182,7 @@ def calendar(db: Session = Depends(get_db)):
     handoffs = db.execute(clip_query()
         .join(PublishingHandoff, ClipAsset.id == PublishingHandoff.clip_asset_id)
         .with_only_columns(PublishingHandoff, ClipAsset.title, Video.id, maintain_column_froms=True)
-        .where(PublishingHandoff.workspace_id == workspace, Video.workspace_id == workspace)
+        .where(PublishingHandoff.withdrawn_at.is_(None), PublishingHandoff.workspace_id == workspace, Video.workspace_id == workspace)
         .order_by(PublishingHandoff.created_at.desc())).all()
     rights = {video_id: verify_content_rights(db, workspace_id=workspace, video_id=video_id).confirmed
               for video_id in {row[2] for row in handoffs}}
@@ -237,7 +237,9 @@ def calendar(db: Session = Depends(get_db)):
             "connected": bool(connections.get(a.id) and connections[a.id].status == "connected"),
             "connection": conn_payload(a)} for a in accounts],
             "handoffs": [{"id": h.id, "title": title, "clip_id": h.clip_asset_id,
-                          "video_id": video_id, "rights_confirmed": rights[video_id]}
+                          "video_id": video_id, "rights_confirmed": rights[video_id],
+                          "can_withdraw": not any(p.handoff_id == h.id and
+                              (p.status != "cancelled" or latest_by_plan[p.id]) for p in plans)}
                          for h, title, video_id in handoffs],
             "plans": [{"id": p.id, "destination_id": p.destination_id, "handoff_id": p.handoff_id,
                        "planned_at": utc(p.planned_at), "status": p.status, "updated_at": utc(p.updated_at),
@@ -246,7 +248,7 @@ def calendar(db: Session = Depends(get_db)):
 
 
 def validate_handoff(db, workspace, handoff, when):
-    if not handoff or handoff.workspace_id != workspace:
+    if not handoff or handoff.workspace_id != workspace or handoff.withdrawn_at is not None:
         raise HTTPException(404, "Handoff unavailable.")
     row = db.execute(clip_query().where(ClipAsset.id == handoff.clip_asset_id,
                                         Video.workspace_id == workspace)).first()
@@ -651,3 +653,59 @@ def stage_plan_media(plan_id: UUID, db: Session = Depends(get_db)):
         return stage_clip_media(path, f"clips/{handoff.clip_asset_id}.mp4")
     except MediaHostingError as exc:
         raise HTTPException(502, str(exc)) from exc
+
+
+class Withdrawal(Input):
+    reason: str = Field(min_length=3, max_length=1000)
+    confirmed_unpublished: StrictBool
+
+
+@router.post("/handoffs/{handoff_id}/withdraw")
+def withdraw_handoff(handoff_id: UUID, body: Withdrawal, db: Session = Depends(get_db)):
+    """Reopen only an unused handoff. Serialize against plan creation and delivery claims."""
+    from app.models import AutopilotEvent, ReviewDecision
+    if not body.confirmed_unpublished or len(body.reason.strip()) < 3:
+        raise HTTPException(422, "Confirm nothing was posted and record a reason.")
+    db.execute(text("BEGIN IMMEDIATE"))
+    workspace = owner(db)
+    record = db.get(PublishingHandoff, str(handoff_id))
+    if not record or record.workspace_id != workspace:
+        raise HTTPException(404, "Handoff unavailable.")
+    if record.withdrawn_at:
+        return {"changed": False, "clip_id": record.clip_asset_id}
+    row = db.execute(clip_query().where(ClipAsset.id == record.clip_asset_id,
+                                         Video.workspace_id == workspace)).first()
+    if not row:
+        raise HTTPException(409, "Source workspace changed.")
+    clip = row[0]
+    lifecycle = db.get(ClipAutopilot, record.clip_autopilot_id)
+    try:
+        verify_existing_handoff(db, record=record, lifecycle=lifecycle, clip=clip, workspace_id=workspace)
+    except AutopilotHandoffError as exc:
+        raise HTTPException(409, "Verify handoff history before withdrawing.") from exc
+    plans = db.scalars(select(ExportPlan).where(ExportPlan.handoff_id == record.id)).all()
+    if any(p.status != "cancelled" or latest_delivery(db, p.id) for p in plans):
+        raise HTTPException(409, "Cancel all unused plans first. Delivery history prevents withdrawal.")
+    now = datetime.now(timezone.utc)
+    reason = body.reason.strip()
+    review = ReviewDecision(clip_asset_id=clip.id, previous_status="approved", decision="reopened",
+                            reviewer_type="human", reviewer_identifier="owner:withdrawal",
+                            reason=reason, created_at=now)
+    db.add(review)
+    db.flush()
+    record.withdrawn_at = now
+    clip.review_status = "pending_review"
+    clip.updated_at = now
+    lifecycle.state = "awaiting_eligibility"
+    lifecycle.state_version += 1
+    lifecycle.approval_origin = lifecycle.approved_at = lifecycle.handoff_at = None
+    lifecycle.review_started_at = lifecycle.review_deadline_at = lifecycle.review_duration_minutes = None
+    lifecycle.updated_at = now
+    lifecycle.blockers = []
+    db.add(AutopilotEvent(clip_autopilot_id=lifecycle.id, event="human_reopen", actor="human",
+        previous_state="queued", new_state=lifecycle.state, state_version=lifecycle.state_version,
+        created_at=now, reason=reason, event_metadata={"action": "withdraw_unused_handoff",
+            "handoff_id": record.id, "review_decision_id": review.id, "workspace_id": workspace,
+            "confirmed_unpublished": True, "cancelled_plans": [p.id for p in plans]}))
+    db.commit()
+    return {"changed": True, "clip_id": clip.id}

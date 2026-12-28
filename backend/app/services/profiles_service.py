@@ -289,11 +289,14 @@ def _profile_metrics(db, workspace_id: str) -> dict:
         }
         for d in destinations
     ]
-    from app.services.portfolio_metrics import export_progress, legacy_permission_ids
+    from app.services.portfolio_metrics import export_progress, permission_gaps
     from app.services.clip_identity import Catalogue
     from app.services.analytics_feedback import _latest_snapshots_per_plan
 
-    progress = export_progress(db, workspace_id, datetime.now(timezone.utc))
+    from app.services.production_metrics import production_metrics
+    now = datetime.now(timezone.utc)
+    production = production_metrics(db, workspace_id, now)
+    progress = export_progress(db, workspace_id, now)
     views = [item.views for item in _latest_snapshots_per_plan(db, workspace_id) if item.views is not None]
     pending = db.scalar(select(func.count()).select_from(clip_query().where(
         Video.workspace_id == workspace_id, ClipAsset.review_status == "pending_review").subquery()))
@@ -308,11 +311,12 @@ def _profile_metrics(db, workspace_id: str) -> dict:
         "destinations_count": len(accounts),
         "connected_accounts_count": sum(1 for a in accounts if a["connected"]),
         **progress,
+        **production,
         **Catalogue(db, workspace_id).summary(),
         "next_export_at": _utc(progress["next_export_at"]),
         "last_verified_at": _utc(progress["last_verified_at"]),
         "pending_reviews": pending,
-        "permissions_to_verify": len(legacy_permission_ids(db, workspace_id)),
+        "permissions_to_verify": len(permission_gaps(db, workspace_id)),
         "verified_views": sum(views) if views else None,
         "auto_sourcing_enabled": bool(auto_src and auto_src.enabled),
         "auto_sourcing_inactivity_days": int(auto_src.inactivity_days) if auto_src else 3,
@@ -399,7 +403,7 @@ def list_profiles(db, *, include_archived: bool = False) -> dict:
     workers = []
     for row in health:
         name = row["worker_name"]
-        worker = {"name": name, "status": row["status"]}
+        worker = {"name": name, "status": row["status"], "mode": row.get("mode")}
         if name in {"processing", "supervisor"} and not row["stale"]:
             heartbeat = db.get(WorkerHeartbeat, name)
             if heartbeat and heartbeat.status != "stopped":

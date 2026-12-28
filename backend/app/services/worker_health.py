@@ -88,6 +88,7 @@ def list_worker_health(
         out.append({
             "worker_name": name,
             "status": effective,
+            "mode": (row.metadata_json or {}).get("mode", "unknown"),
             "stale": stale,
             "pid": row.pid,
             "last_seen_at": _utc(seen),

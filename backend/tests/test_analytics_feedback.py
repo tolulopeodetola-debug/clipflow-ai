@@ -187,6 +187,13 @@ class AnalyticsFeedbackTests(unittest.TestCase):
         self.assertIsNone(analytics["views"])
         self.assertIsNone(analytics["retention"])
         self.assertEqual(analytics["snapshot_count"], 0)
+        self.assertEqual(self.api.get(OPS_BASE + "health").json()["overdue_exports"], 1)
+        plan.planned_at = now + timedelta(days=1)
+        self.db.commit()
+        stats = self.api.get("http://testserver/api/v1/profiles").json()["profiles"][0]["stats"]
+        self.assertEqual(stats["overdue_exports"], 0)
+        self.assertIsNotNone(stats["next_export_at"])
+        self.assertIsNone(stats["last_verified_at"])
 
     def test_verified_snapshots_aggregate_slot_optimize_and_feed_scoring(self):
         now = datetime.now(timezone.utc)
@@ -263,6 +270,10 @@ class AnalyticsFeedbackTests(unittest.TestCase):
 
         analytics = self.api.get(OPS_BASE + "analytics").json()
         self.assertEqual(analytics["views"], 2900)
+        stats = self.api.get("http://testserver/api/v1/profiles").json()["profiles"][0]["stats"]
+        self.assertEqual(stats["verified_views"], 2900)
+        self.assertIsNotNone(stats["last_verified_at"])
+        self.assertEqual(stats["overdue_exports"], 0)
         self.assertEqual(analytics["likes"], 190)
         self.assertEqual(analytics["comments"], 25)
         self.assertIsNone(analytics["shares"])

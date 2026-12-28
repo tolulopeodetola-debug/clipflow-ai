@@ -16,8 +16,8 @@ from app.models import (
     ReviewDecision,
 )
 
+from app.services.review_policy import effective_policy
 from app.services.autopilot_config import (
-    deserialize_autopilot_configuration,
     calculate_review_window_minutes,
 )
 
@@ -205,11 +205,7 @@ def automatically_approve_clip(
                 "Enrollment policy or score is outdated."
             )
 
-        configuration = (
-            deserialize_autopilot_configuration(
-                policy.configuration
-            )
-        )
+        configuration = effective_policy(db, policy)
 
         if (
             not configuration.enabled

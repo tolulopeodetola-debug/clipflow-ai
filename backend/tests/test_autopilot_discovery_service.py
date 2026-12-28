@@ -292,6 +292,18 @@ class TestAutopilotDiscoveryService(unittest.TestCase):
             [],
         )
 
+    def test_legacy_profile_human_review_overrides_enabled_automation(self):
+        from app.models import Workspace
+        from app.services.profiles_service import ensure_profile
+
+        self.prepare_eligible_score()
+        self.assertTrue(self.discover())
+        policy = self.db.scalars(select(AutopilotPolicy)).one()
+        profile = ensure_profile(self.db, self.db.get(Workspace, policy.workspace_id))
+        profile.review_mode = "human_review"
+        self.db.commit()
+        self.assertEqual(self.discover(), [])
+
     def test_15_invalid_configuration_excluded(self):
 
         self.prepare_eligible_score()

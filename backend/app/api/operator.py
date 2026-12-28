@@ -14,8 +14,10 @@ from app.models import (
     ContentRightsEvidenceRecord, Video, Workspace,
 )
 from app.services.autopilot_config import (
-    deserialize_autopilot_configuration, get_default_autopilot_configuration,
+    deserialize_autopilot_configuration,
 )
+from app.services.review_policy import effective_policy, paused_policy
+from app.models import ContentProfile
 from app.services.autopilot_eligibility_service import evaluate_autopilot_eligibility
 from app.services.autopilot_hold_service import apply_clip_hold, AutopilotHoldError
 from app.services.autopilot_readiness_service import evaluate_database_readiness
@@ -62,7 +64,7 @@ def set_policy(change: PolicyChange, db: Session = Depends(get_db)):
         version = db.scalar(select(func.max(AutopilotPolicy.version)).where(
             AutopilotPolicy.workspace_id == workspace.id))
         policy = AutopilotPolicy(workspace_id=workspace.id, version=(version or 0) + 1,
-                                 configuration=get_default_autopilot_configuration().to_dict())
+                                 configuration=paused_policy(db, workspace.id))
         db.add(policy)
     elif change.enabled and utc(policy.updated_at) != change.expected_updated_at:
         raise HTTPException(409, "Policy changed. Refresh before resuming.")
@@ -93,7 +95,7 @@ def dashboard(page: int = Query(1, ge=1), db: Session = Depends(get_db)):
     return {
         "policy": None if not policy else {
             "version": policy.version, "updated_at": utc(policy.updated_at),
-            "configuration": policy.configuration,
+            "configuration": effective_policy(db, policy).to_dict(),
         },
         "total": total, "page": page, "publishing_authorized": False,
         "clips": [{
@@ -227,6 +229,11 @@ def update_review(body: ReviewSettings, db: Session = Depends(get_db)):
         deserialize_autopilot_configuration(config)
     except ValueError as exc:
         raise HTTPException(422, "Review windows must increase from exceptional to maximum.") from exc
+    profile = db.get(ContentProfile, policy.workspace_id)
+    if profile and profile.review_mode == "human_review" and not body.human_review_required:
+        raise HTTPException(409, "Switch the profile to Hybrid review before allowing automatic approval.")
+    if profile and body.human_review_required:
+        profile.review_mode = "human_review"
     policy.configuration = config
     db.commit()
     return {"enabled": False, "publishing_authorized": False}

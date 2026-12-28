@@ -18,6 +18,30 @@ API = "http://testserver/api/v1"
 class MultiProfileSystemTests(unittest.TestCase):
     setUp = test_operator.OperatorTests.setUp
 
+    def test_review_mode_pins_policy_and_pauses_changes(self):
+        url = f"{API}/operator"
+        self.api.put(url + "/policy", json={"enabled": False, "expected_updated_at": None})
+        stamp = self.api.get(url + "/autopilot").json()["policy"]["updated_at"]
+        self.api.put(url + "/policy", json={"enabled": True, "expected_updated_at": stamp})
+        self.assertTrue(self.api.get(url + "/autopilot").json()["policy"]["configuration"]["enabled"])
+        edit = self.api.put(f"{API}/profiles/default", json={"review_mode": "human_review"})
+        self.assertEqual(edit.status_code, 200, edit.text)
+        config = self.api.get(url + "/autopilot").json()["policy"]["configuration"]
+        self.assertFalse(config["enabled"])
+        self.assertTrue(config["human_review_required"])
+        self.assertFalse(config["automatic_approval_enabled"])
+        self.assertIsNone(edit.json()["stats"]["verified_views"])
+        policy = self.api.get(url + "/autopilot").json()["policy"]
+        settings = dict(expected_updated_at=policy["updated_at"], human_review_required=False,
+                        adaptive_review_enabled=True, automatic_queue_handoff_enabled=True,
+                        exceptional_review_minutes=15, high_review_minutes=45, standard_review_minutes=90,
+                        maximum_review_minutes=120)
+        self.assertEqual(self.api.put(url + "/policy/review", json=settings).status_code, 409)
+        self.api.put(f"{API}/profiles/default", json={"review_mode": "hybrid_autopilot"})
+        config = self.api.get(url + "/autopilot").json()["policy"]["configuration"]
+        self.assertFalse(config["enabled"])
+        self.assertTrue(config["automatic_approval_enabled"])
+
     def test_1_presets_create_edit_pause_and_archive_safety(self):
         presets = self.api.get(f"{API}/profiles/presets").json()["presets"]
         categories = {p["category"] for p in presets}

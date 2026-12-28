@@ -7,9 +7,9 @@ from sqlalchemy import select
 
 from app.models import AutopilotPolicy, ClipAutopilot
 
+from app.services.review_policy import effective_policy
 from app.services.autopilot_config import (
     AutopilotConfigurationError,
-    deserialize_autopilot_configuration,
 )
 
 
@@ -95,11 +95,7 @@ def load_autopilot_runtime_settings(
 
             try:
 
-                configuration = (
-                    deserialize_autopilot_configuration(
-                        policy.configuration
-                    )
-                )
+                configuration = effective_policy(db, policy)
 
             except AutopilotConfigurationError:
 

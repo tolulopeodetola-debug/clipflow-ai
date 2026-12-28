@@ -9,8 +9,8 @@ from app.models import (
     AutopilotEvent,
 )
 
+from app.services.review_policy import effective_policy
 from app.services.autopilot_config import (
-    deserialize_autopilot_configuration,
     calculate_review_window_minutes,
 )
 
@@ -141,11 +141,7 @@ def enroll_clip_for_review(
                 "Active autopilot policy unavailable."
             )
 
-        configuration = (
-            deserialize_autopilot_configuration(
-                policy.configuration
-            )
-        )
+        configuration = effective_policy(db, policy)
 
         duration = calculate_review_window_minutes(
             overall_score=eligibility.overall_score,

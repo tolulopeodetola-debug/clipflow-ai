@@ -69,11 +69,10 @@ def operational_health(db: Session = Depends(get_db)):
             PublishingHandoff.workspace_id == workspace
         )
     ) or 0 if workspace else 0
-    planned_exports = db.scalar(
-        select(func.count()).select_from(ExportPlan).join(Destination).where(
-            Destination.workspace_id == workspace, ExportPlan.status == "planned"
-        )
-    ) or 0 if workspace else 0
+    from app.services.portfolio_metrics import export_progress, legacy_permission_ids
+    progress = export_progress(db, workspace, now)
+    pending_ids = legacy_permission_ids(db, workspace)
+    permissions = len(pending_ids)
     total_destinations = db.scalar(
         select(func.count()).select_from(Destination).where(Destination.workspace_id == workspace)
     ) or 0 if workspace else 0
@@ -85,8 +84,15 @@ def operational_health(db: Session = Depends(get_db)):
     ) or 0 if workspace else 0
     workers = list_worker_health(db, now=now)
     active_alerts = list_alerts(db, workspace, include_acknowledged=False, limit=10) if workspace else []
+    worker_issues = [row["worker_name"] for row in workers if row["status"] != "healthy" or row["stale"]]
+    issues = len(worker_issues) + len(active_alerts) + progress["overdue_exports"] + permissions
     return {
-        "status": "ok",
+        "status": "degraded" if issues else "ok",
+        "worker_issues": worker_issues,
+        "attention_count": issues,
+        "overdue_exports": progress["overdue_exports"],
+        "permissions_to_verify": permissions,
+        "legacy_permission_video_ids": pending_ids,
         "as_of": now,
         "schema_revision": rev,
         "autopilot_configured": policy is not None,
@@ -95,7 +101,7 @@ def operational_health(db: Session = Depends(get_db)):
         "failed_jobs": failed_jobs,
         "pending_reviews": pending_reviews,
         "queued_handoffs": queued_handoffs,
-        "planned_exports": planned_exports,
+        "planned_exports": progress["planned_exports_count"],
         "total_destinations": total_destinations,
         "connected_destinations": connected_destinations,
         "automatic_cleanup": bool(record.automatic_cleanup),

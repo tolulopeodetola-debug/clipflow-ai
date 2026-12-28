@@ -16,9 +16,9 @@ from app.models import (
     ClipAutopilot,
 )
 
+from app.services.review_policy import effective_policy
 from app.services.autopilot_config import (
     AutopilotConfigurationError,
-    deserialize_autopilot_configuration,
 )
 
 
@@ -273,11 +273,7 @@ def evaluate_autopilot_eligibility(
 
             try:
 
-                configuration = (
-                    deserialize_autopilot_configuration(
-                        policy.configuration
-                    )
-                )
+                configuration = effective_policy(db, policy)
 
             except AutopilotConfigurationError:
 

@@ -182,6 +182,9 @@ class RobustnessUpgradeTests(unittest.TestCase):
 
         health = self.api.get(OPS_BASE + "health").json()
         self.assertEqual(health["active_alert_count"], 1)
+        self.assertEqual(health["status"], "degraded")
+        self.assertIn("autopilot", health["worker_issues"])
+        self.assertNotIn("processing", health["worker_issues"])
         by_name = {w["worker_name"]: w for w in health["workers"]}
         self.assertEqual(by_name["processing"]["status"], "healthy")
         self.assertEqual(by_name["autopilot"]["status"], "stale")

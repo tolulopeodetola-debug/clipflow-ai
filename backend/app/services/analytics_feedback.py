@@ -191,6 +191,7 @@ def _latest_snapshots_per_plan(db, workspace: str) -> list[MetricSnapshot]:
             (MetricSnapshot.plan_id == latest_time.c.plan_id)
             & (MetricSnapshot.observed_at == latest_time.c.max_obs),
         )
+        .where(MetricSnapshot.workspace_id == workspace)
         .order_by(MetricSnapshot.observed_at.desc(), MetricSnapshot.id.desc())
     ).all()
     seen = set()

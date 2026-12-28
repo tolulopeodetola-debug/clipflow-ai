@@ -14,9 +14,9 @@ from app.models import (
 
 from app.services.clip_library_service import clip_query
 
+from app.services.review_policy import effective_policy
 from app.services.autopilot_config import (
     AutopilotConfigurationError,
-    deserialize_autopilot_configuration,
 )
 
 from app.services.autopilot_eligibility_service import (
@@ -197,11 +197,7 @@ def evaluate_database_readiness(
 
             try:
 
-                configuration = (
-                    deserialize_autopilot_configuration(
-                        policy.configuration
-                    )
-                )
+                configuration = effective_policy(db, policy)
 
             except AutopilotConfigurationError:
 

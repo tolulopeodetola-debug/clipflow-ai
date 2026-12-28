@@ -13,14 +13,13 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.sqlite import insert
 
 from app.models import (
+    AutopilotPolicy,
     AutoSourcingConfig,
     ClipAsset,
     ContentProfile,
     Destination,
     DestinationConnection,
-    ExportPlan,
     LifecycleSettings,
-    MetricSnapshot,
     ProcessingJob,
     SourceEntry,
     Video,
@@ -212,6 +211,9 @@ def ensure_profile(db, workspace: Workspace) -> ContentProfile:
     if profile is not None:
         return profile
     now = datetime.now(timezone.utc)
+    policy = db.scalar(select(AutopilotPolicy).where(
+        AutopilotPolicy.workspace_id == workspace.id, AutopilotPolicy.is_active.is_(True)))
+    human = bool(policy and policy.configuration.get("human_review_required"))
     statement = insert(ContentProfile).values(
         workspace_id=workspace.id,
         category="Custom Niche",
@@ -230,7 +232,7 @@ def ensure_profile(db, workspace: Workspace) -> ContentProfile:
         caption_style="bold_yellow",
         audio_loudnorm=True,
         daily_post_target=3,
-        review_mode="hybrid_autopilot",
+        review_mode="human_review" if human else "hybrid_autopilot",
         created_at=now,
         updated_at=now,
     )
@@ -287,17 +289,13 @@ def _profile_metrics(db, workspace_id: str) -> dict:
         }
         for d in destinations
     ]
-    planned_exports_count = db.scalar(
-        select(func.count())
-        .select_from(ExportPlan)
-        .join(Destination, ExportPlan.destination_id == Destination.id)
-        .where(Destination.workspace_id == workspace_id, ExportPlan.status == "planned")
-    ) or 0
-    verified_views = db.scalar(
-        select(func.coalesce(func.sum(MetricSnapshot.views), 0)).where(
-            MetricSnapshot.workspace_id == workspace_id
-        )
-    )
+    from app.services.portfolio_metrics import export_progress, legacy_permission_ids
+    from app.services.analytics_feedback import _latest_snapshots_per_plan
+
+    progress = export_progress(db, workspace_id, datetime.now(timezone.utc))
+    views = [item.views for item in _latest_snapshots_per_plan(db, workspace_id) if item.views is not None]
+    pending = db.scalar(select(func.count()).select_from(clip_query().where(
+        Video.workspace_id == workspace_id, ClipAsset.review_status == "pending_review").subquery()))
     auto_src = db.get(AutoSourcingConfig, workspace_id)
     return {
         "sources_count": int(sources_count),
@@ -308,8 +306,12 @@ def _profile_metrics(db, workspace_id: str) -> dict:
         "approved_clips_count": int(approved_clips_count),
         "destinations_count": len(accounts),
         "connected_accounts_count": sum(1 for a in accounts if a["connected"]),
-        "planned_exports_count": int(planned_exports_count),
-        "verified_views": int(verified_views or 0),
+        **progress,
+        "next_export_at": _utc(progress["next_export_at"]),
+        "last_verified_at": _utc(progress["last_verified_at"]),
+        "pending_reviews": pending,
+        "permissions_to_verify": len(legacy_permission_ids(db, workspace_id)),
+        "verified_views": sum(views) if views else None,
         "auto_sourcing_enabled": bool(auto_src and auto_src.enabled),
         "auto_sourcing_inactivity_days": int(auto_src.inactivity_days) if auto_src else 3,
         "accounts": accounts,
@@ -543,6 +545,15 @@ def update_profile(db, profile_ref: str, **updates) -> dict:
     max_s = updates.get("max_clip_seconds") if updates.get("max_clip_seconds") is not None else profile.max_clip_seconds
     if max_s < min_s:
         raise HTTPException(422, "max_clip_seconds must be greater than or equal to min_clip_seconds.")
+
+    if updates.get("review_mode") and updates["review_mode"] != profile.review_mode:
+        from app.services.review_policy import apply_review_mode
+
+        policy = db.scalar(select(AutopilotPolicy).where(
+            AutopilotPolicy.workspace_id == ws.id, AutopilotPolicy.is_active.is_(True)))
+        if policy:
+            policy.configuration = apply_review_mode(policy.configuration, updates["review_mode"])
+            policy.updated_at = now
 
     simple_fields = (
         "category",

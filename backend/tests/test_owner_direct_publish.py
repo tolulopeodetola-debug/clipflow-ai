@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 import test_crowd_and_quarantine as fixture
 from app.models import (
+    AutopilotPolicy,
     Candidate,
     ClipScore,
     ContentRightsEvidenceRecord,
@@ -128,6 +129,20 @@ class OwnerDirectPublishTests(unittest.TestCase):
 
         # Add source rights -> owner direct handoff succeeds and is idempotent!
         rights = self._add_rights()
+        rights.evidence_reference = "Operator confirmed rights on import"
+        self.db.commit()
+        self.assertEqual(self.api.post(f"{DIST_BASE}/clips/{self.clip_id}/owner-handoff", json={}).status_code, 409)
+        health_url = "http://testserver/api/v1/operations/health"
+        self.assertIn(rights.video_id, self.api.get(health_url).json()["legacy_permission_video_ids"])
+        rights.evidence_reference = "Owner direct test rights"
+        self.db.commit()
+        self.assertNotIn(rights.video_id, self.api.get(health_url).json()["legacy_permission_video_ids"])
+        decision = self.db.scalar(select(ReviewDecision).where(ReviewDecision.clip_asset_id == self.clip_id))
+        decision.reviewer_type = "automation"
+        self.db.commit()
+        self.assertEqual(self.api.post(f"{DIST_BASE}/clips/{self.clip_id}/owner-handoff", json={}).status_code, 409)
+        decision.reviewer_type = "human"
+        self.db.commit()
         r3 = self.api.post(
             f"{DIST_BASE}/clips/{self.clip_id}/owner-handoff",
             json={"reason": "Owner verified rights and clip quality"},
@@ -136,6 +151,8 @@ class OwnerDirectPublishTests(unittest.TestCase):
         handoff_id = r3.json()["handoff_id"]
         self.assertTrue(r3.json()["changed"])
 
+        policy = self.db.scalar(select(AutopilotPolicy).where(AutopilotPolicy.workspace_id == self.workspace_id))
+        self.assertFalse(policy.configuration["enabled"])
         r3_repeat = self.api.post(f"{DIST_BASE}/clips/{self.clip_id}/owner-handoff", json={})
         self.assertEqual(r3_repeat.status_code, 200)
         self.assertEqual(r3_repeat.json()["handoff_id"], handoff_id)
@@ -170,6 +187,12 @@ class OwnerDirectPublishTests(unittest.TestCase):
             json={"privacy": "private", "made_for_kids": False, "synthetic_media": False},
         )
         self.assertEqual(yt_preview.status_code, 200, yt_preview.text)
+
+        decision.reviewer_type = "automation"
+        self.db.commit()
+        self.assertEqual(self.api.get(f"{DIST_BASE}/plans/{plan_id}/download").status_code, 409)
+        decision.reviewer_type = "human"
+        self.db.commit()
 
         # Revoking rights immediately re-blocks the plan!
         rights.revoked = True

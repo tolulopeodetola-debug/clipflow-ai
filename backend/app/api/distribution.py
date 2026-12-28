@@ -192,7 +192,11 @@ def calendar(db: Session = Depends(get_db)):
         ExportPlan.destination_id.in_([a.id for a in accounts]),
         ExportPlan.handoff_id.in_([h.id for h, _, _ in handoffs])).order_by(ExportPlan.planned_at)).all()
     latest_by_plan = {p.id: latest_delivery(db, p.id) for p in plans}
+    from app.services.staging import stage_info
+    from app.models import StagedMedia
     by_id = {p.id: p for p in plans}
+    staged = {s.plan_id: stage_info(s, by_id[s.plan_id]) for s in db.scalars(
+        select(StagedMedia).where(StagedMedia.plan_id.in_(list(by_id))))}
     history = {p.id: [] for p in plans}
     for item in db.scalars(select(PlanDecision).where(PlanDecision.plan_id.in_(list(history)))
                            .order_by(PlanDecision.id.desc())):
@@ -254,7 +258,8 @@ def calendar(db: Session = Depends(get_db)):
                          for h, title, video_id in handoffs],
             "plans": [{"id": p.id, "destination_id": p.destination_id, "handoff_id": p.handoff_id,
                        "planned_at": utc(p.planned_at), "status": p.status, "updated_at": utc(p.updated_at),
-                       "decision_history": history[p.id],
+                       "decision_history": history[p.id], "staged": staged.get(p.id),
+                       "manual_blocker": decisions.manual_blocker(db, p),
                        "delivery_mode": history[p.id][0]["state"] if history[p.id] else "manual",
                        "latest_delivery": delivery_payload(p)}
                       for p in plans], "publishing_authorized": False}
@@ -345,11 +350,8 @@ def download(plan_id: UUID, db: Session = Depends(get_db)):
         ExportPlan.id == str(plan_id), Destination.workspace_id == workspace))
     if not record or record.status != "planned":
         raise HTTPException(409, "An active plan is required.")
-    decisions.may_change(db, record)
-    if latest_delivery(db, record.id) or decisions.mode(decisions.current(db,record.id)) == "automatic":
-        raise HTTPException(409, "Check delivery before exporting this plan.")
+    path = decisions.manual_path(db, workspace, record)
     handoff = db.get(PublishingHandoff, record.handoff_id)
-    path = validate_handoff(db, workspace, handoff, record.planned_at.replace(tzinfo=timezone.utc))
     return FileResponse(path, filename=f"clipflow-{handoff.clip_asset_id}.mp4",
                         media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
@@ -679,45 +681,15 @@ def sync_plan_metrics_endpoint(plan_id: UUID, db: Session = Depends(get_db)):
     return result
 
 
-@router.post("/plans/{plan_id}/stage-media")
-def stage_plan_media(plan_id: UUID, db: Session = Depends(get_db)):
-    from app.services.media_hosting import MediaHostingError, media_hosting_configured, stage_clip_media
+class StageRequest(Input):
+    confirm_upload: StrictBool
+    expected_updated_at: str
 
-    if not media_hosting_configured():
-        raise HTTPException(
-            503,
-            "R2/S3 media hosting is not configured. Set CLIPFLOW_MEDIA_HOST_* variables on the backend.",
-        )
-    workspace = owner(db)
-    row = db.execute(
-        select(ExportPlan, Destination.platform)
-        .join(Destination)
-        .where(
-            ExportPlan.id == str(plan_id),
-            ExportPlan.status == "planned",
-            Destination.workspace_id == workspace,
-        )
-    ).first()
-    if not row:
-        raise HTTPException(404, "Active export plan unavailable.")
-    plan, _platform = row
-    from app.services.worker_controls import publishing_paused
-    if publishing_paused(_platform):
-        raise HTTPException(409, "Publishing paused by owner.")
-    handoff = db.get(PublishingHandoff, plan.handoff_id)
-    path = validate_handoff(
-        db, workspace, handoff, plan.planned_at.replace(tzinfo=timezone.utc)
-    )
-    from app.services.test_crowd_service import require_nomination
-    from app.services.delivery_journal import DeliveryBlocked
-    try:
-        require_nomination(db, workspace, handoff.clip_asset_id, _platform, path)
-    except DeliveryBlocked as exc:
-        raise HTTPException(409, str(exc)) from exc
-    try:
-        return stage_clip_media(path, f"clips/{handoff.clip_asset_id}.mp4")
-    except MediaHostingError as exc:
-        raise HTTPException(502, str(exc)) from exc
+
+@router.post("/plans/{plan_id}/stage-media")
+def stage_plan_media(plan_id: UUID, body: StageRequest, db: Session = Depends(get_db)):
+    from app.services.staging import stage
+    return stage(db, str(plan_id), body)
 
 
 class Withdrawal(Input):

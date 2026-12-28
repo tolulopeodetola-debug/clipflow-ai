@@ -27,3 +27,16 @@ class EditLineage(Base):
     root_id: Mapped[str] = mapped_column(ForeignKey("clip_assets.id"), index=True)
     request_key: Mapped[str] = mapped_column(String(64), unique=True)
     settings: Mapped[dict] = mapped_column(JSON)
+
+
+class StagedMedia(Base):
+    """Storage receipt. Signed URLs and credentials never enter SQLite."""
+    __tablename__ = "staged_media"
+
+    plan_id: Mapped[str] = mapped_column(ForeignKey("export_plans.id"), primary_key=True)
+    media_sha256: Mapped[str] = mapped_column(String(64))
+    location_hash: Mapped[str] = mapped_column(String(64))
+    object_key: Mapped[str] = mapped_column(String(256))
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

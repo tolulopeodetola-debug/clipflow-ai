@@ -38,7 +38,7 @@ def _checked_endpoint(raw: str) -> str:
         or not host
         or host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
         or host.endswith(".local")
-        or parts.fragment
+        or parts.fragment or parts.query or parts.username is not None
     ):
         raise MediaHostingError("Media host endpoint must be a public HTTPS URL.")
     return url
@@ -168,14 +168,31 @@ def presigned_get_url(
     return f"{endpoint}{canonical_uri}?{canonical_query}&X-Amz-Signature={signature}"
 
 
+def asset_url(key, issued, ttl):
+    public = os.getenv("CLIPFLOW_MEDIA_HOST_PUBLIC_BASE_URL", "").strip()
+    if public:
+        return _checked_endpoint(public) + "/" + key.lstrip("/")
+    return presigned_get_url(
+        endpoint=os.getenv("CLIPFLOW_MEDIA_HOST_ENDPOINT", ""),
+        bucket=os.getenv("CLIPFLOW_MEDIA_HOST_BUCKET", "").strip(),
+        object_key=key, access_key=os.getenv("CLIPFLOW_MEDIA_HOST_ACCESS_KEY", "").strip(),
+        secret_key=os.getenv("CLIPFLOW_MEDIA_HOST_SECRET_KEY", "").strip(),
+        region=os.getenv("CLIPFLOW_MEDIA_HOST_REGION", "auto").strip() or "auto",
+        expires_seconds=ttl, now=issued)
+
+
 def stage_clip_media(
     path: Path,
     object_key: str,
     *,
     http: httpx.Client | None = None,
+    expected_digest: str,
     expires_seconds: int = 3600,
 ) -> dict:
     """Upload a verified local MP4 to configured S3/R2 bucket and return its HTTPS URL."""
+    from app.services.provider_registry import live_publishing_enabled
+    if not live_publishing_enabled():
+        raise MediaHostingError("External staging is disabled.")
     if not media_hosting_configured():
         raise MediaHostingError(
             "R2/S3 media hosting is not configured. Set CLIPFLOW_MEDIA_HOST_* variables."
@@ -194,6 +211,11 @@ def stage_clip_media(
     public_base = os.getenv("CLIPFLOW_MEDIA_HOST_PUBLIC_BASE_URL", "").strip().rstrip("/")
 
     digest = hashlib.sha256(raw).hexdigest()
+    if not expected_digest or digest != expected_digest:
+        raise MediaHostingError("The nominated file changed before upload.")
+    issued = datetime.now(timezone.utc).replace(microsecond=0)
+    expires_seconds = min(86400, max(60, expires_seconds))
+    media_url = asset_url(object_key, issued, expires_seconds)
     put_url, headers = sign_s3_put_headers(
         endpoint=endpoint,
         bucket=bucket,
@@ -214,23 +236,9 @@ def stage_clip_media(
     if res.status_code not in (200, 201, 204):
         raise MediaHostingError(f"Media staging upload failed with status {res.status_code}.")
 
-    if public_base:
-        checked_base = _checked_endpoint(public_base)
-        media_url = f"{checked_base}/{object_key.lstrip('/')}"
-        url_mode = "public_base_url"
-    else:
-        media_url = presigned_get_url(
-            endpoint=endpoint,
-            bucket=bucket,
-            object_key=object_key,
-            access_key=access_key,
-            secret_key=secret_key,
-            region=region,
-            expires_seconds=expires_seconds,
-        )
-        url_mode = "presigned_get"
-
+    url_mode = "public_base_url" if public_base else "presigned_get"
     return {
+        "issued_at": issued,
         "bucket": bucket,
         "object_key": object_key.lstrip("/"),
         "sha256": digest,

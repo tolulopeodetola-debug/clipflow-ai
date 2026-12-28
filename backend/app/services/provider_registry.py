@@ -78,7 +78,7 @@ def credentials_status() -> dict:
 
     yt_oauth = _env_present("CLIPFLOW_GOOGLE_CLIENT_ID") and _env_present("CLIPFLOW_GOOGLE_CLIENT_SECRET")
     meta_app = _env_present("CLIPFLOW_META_APP_ID") and _env_present("CLIPFLOW_META_APP_SECRET")
-    meta_media_host = _env_present("CLIPFLOW_META_MEDIA_BASE_URL") or media_hosting_configured()
+    meta_media_host = media_hosting_configured()
     x_app = _env_present("CLIPFLOW_X_CLIENT_ID") and _env_present("CLIPFLOW_X_CLIENT_SECRET")
     return {
         "live_publishing_enabled": live_publishing_enabled(),
@@ -282,13 +282,6 @@ def _build_plan_context(db, workspace: str, plan_id: str):
     return plan, destination, handoff, conn
 
 
-def _resolve_media_url(explicit_url: str | None, clip_id: str) -> str | None:
-    if explicit_url and explicit_url.strip():
-        return explicit_url.strip()
-    base = os.getenv("CLIPFLOW_META_MEDIA_BASE_URL", "").strip().rstrip("/")
-    return f"{base}/{clip_id}.mp4" if base else None
-
-
 def dispatch_plan(
     factory,
     workspace: str,
@@ -335,14 +328,20 @@ def dispatch_plan(
         caption = (clip.title + ("\n\n" + clip.description if clip.description else "")).strip()
 
         if platform in {"Instagram Reels", "Facebook Reels", "Threads"}:
+            from app.services.staging import staged_url
             binding = MetaBinding(workspace, destination.id, platform, external_id, handle)
+            location = None
+            if platform in {"Instagram Reels", "Threads"}:
+                location = staged_url(db, plan, digest)
+                if hashlib.sha256(location.encode()).hexdigest() != frozen["location_hash"]:
+                    raise DeliveryBlocked("Staged asset changed. Review the plan again.")
             upload = MetaUpload(
                 plan=plan.id,
                 handoff=handoff.id,
                 path=path,
                 digest=digest,
                 caption=caption,
-                public_media_url=_resolve_media_url(None, clip.id),
+                public_media_url=location,
             )
             client = http or httpx.Client(timeout=30)
             try:

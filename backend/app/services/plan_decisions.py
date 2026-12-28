@@ -39,6 +39,44 @@ def may_change(db, plan):
         raise HTTPException(409, "Record a destination check before changing an overdue plan.")
 
 
+def manual_blocker(db, plan):
+    """One rule for planned downloads, library exports and upload preparation."""
+    state = mode(current(db, plan.id))
+    if plan.status != "planned" or latest(db, plan.id):
+        return "delivery_history"
+    if state not in ("manual", "confirmed_unpublished"):
+        return "plan_" + state
+    if utc(plan.planned_at) <= datetime.now(timezone.utc) and state != "confirmed_unpublished":
+        return "plan_overdue"
+    return None
+
+
+def manual_path(db, workspace, plan):
+    from app.api.distribution import validate_handoff
+    if manual_blocker(db, plan):
+        raise HTTPException(409, "Resolve the delivery decision in Schedule before exporting.")
+    return validate_handoff(db, workspace, db.get(PublishingHandoff, plan.handoff_id), utc(plan.planned_at))
+
+
+def library_blocker(db, workspace, clip_id):
+    # An unscoped download cannot choose between several destination decisions.
+    plans = db.scalars(select(ExportPlan).join(PublishingHandoff)
+        .where(PublishingHandoff.clip_asset_id == clip_id,
+               PublishingHandoff.workspace_id == workspace, PublishingHandoff.withdrawn_at.is_(None),
+               ExportPlan.status == "planned")).all()
+    for plan in plans:
+        reason = manual_blocker(db, plan)
+        if reason:
+            return reason
+        try:
+            manual_path(db, workspace, plan)
+        except HTTPException:
+            return "plan_revalidation_failed"
+    if len(plans) > 1:
+        return "choose_destination"
+    return None
+
+
 def append(db, plan, state, reason, snapshot=None, post_key=None):
     now = datetime.now(timezone.utc)
     plan.updated_at = now
@@ -92,7 +130,7 @@ def post_identity(platform, url):
 
 def preview(db, workspace, plan, choices, *, offline=False):
     from app.api.distribution import validate_handoff
-    from app.services.provider_registry import _resolve_media_url
+    from app.services.staging import staged_url
     from app.services.youtube_delivery import Upload
     dest = db.get(Destination, plan.destination_id)
     conn = db.get(DestinationConnection, dest.id)
@@ -122,9 +160,7 @@ def preview(db, workspace, plan, choices, *, offline=False):
         raise DeliveryBlocked("YouTube settings do not apply to this destination.")
     url = None
     if dest.platform in ("Instagram Reels", "Threads"):
-        url = _resolve_media_url(None, clip.id)
-        if not url:
-            raise DeliveryBlocked("A staged media location is required for this destination.")
+        url = staged_url(db, plan, digest)
     payload = dict(plan_id=plan.id, handoff_id=handoff.id, workspace=workspace, clip_id=clip.id,
                    destination_id=dest.id, platform=dest.platform, handle=dest.handle,
                    account=conn.external_account_id if connected else None,

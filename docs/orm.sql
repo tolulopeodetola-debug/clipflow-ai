@@ -726,6 +726,17 @@ CREATE TABLE source_protection (
 	PRIMARY KEY (video_id), 
 	FOREIGN KEY(video_id) REFERENCES videos (id)
 );
+CREATE TABLE staged_media (
+	plan_id VARCHAR(36) NOT NULL,
+	media_sha256 VARCHAR(64) NOT NULL,
+	location_hash VARCHAR(64) NOT NULL,
+	object_key VARCHAR(256) NOT NULL,
+	issued_at DATETIME NOT NULL,
+	expires_at DATETIME,
+	scheduled_at DATETIME NOT NULL,
+	PRIMARY KEY (plan_id),
+	FOREIGN KEY(plan_id) REFERENCES export_plans (id)
+);
 CREATE TABLE videos (
 	id VARCHAR(36) NOT NULL, 
 	workspace_id VARCHAR(36) NOT NULL, 

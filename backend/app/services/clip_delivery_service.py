@@ -103,6 +103,10 @@ def export_readiness(db, row, index=None):
     details = review_details(db, row, index)
     issues = list(details["handoff_blockers"])
     if details["queued"]:
+        from app.services.plan_decisions import library_blocker
+        reason = library_blocker(db, video.workspace_id, clip.id)
+        if reason:
+            issues.append(reason)
         try:
             require_latest_human_approval(db, clip.id)
         except AutopilotHandoffError:

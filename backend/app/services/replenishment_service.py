@@ -135,8 +135,12 @@ def evaluate_refill(db, workspace: str, now: datetime | None = None, *, upload_d
         .join(Destination)
         .where(Destination.workspace_id == workspace, ExportPlan.status == "planned")
     ).all()
-    pending_plans = [pid for pid in planned_ids if pid not in verified_plan_ids]
-    if pending_plans or in_flight_plans:
+    from app.services.plan_decisions import closed_plans
+    reported = set(db.scalars(closed_plans())).intersection(planned_ids) - verified_plan_ids
+    if reported:
+        blockers.append("owner_report_unverified")
+    pending_plans = set(planned_ids) - verified_plan_ids - reported
+    if pending_plans or (in_flight_plans - reported):
         blockers.append("export_plans_pending")
 
     handoff_ids = db.scalars(
@@ -148,7 +152,8 @@ def evaluate_refill(db, workspace: str, now: datetime | None = None, *, upload_d
                 select(ExportPlan.handoff_id).where(ExportPlan.id.in_(verified_plan_ids))
             ).all()
         ) if verified_plan_ids else set()
-        if any(hid not in verified_handoffs for hid in handoff_ids):
+        reported_handoffs = set(db.scalars(select(ExportPlan.handoff_id).where(ExportPlan.id.in_(reported))))
+        if set(handoff_ids) - verified_handoffs - reported_handoffs:
             blockers.append("handoffs_unreconciled")
 
     seen_identities = _already_processed_identities(db, workspace)

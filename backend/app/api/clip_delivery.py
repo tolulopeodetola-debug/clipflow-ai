@@ -51,4 +51,5 @@ def download_clip(clip_id: str):
         filename=asset["filename"],
         media_type="video/mp4",
         content_disposition_type="attachment",
+        headers={"Cache-Control":"no-store"},
     )

@@ -847,6 +847,133 @@ class TestAutopilotReadinessIntegration(unittest.TestCase):
         self.db.commit()
         return sessionmaker(self.engine), self.workspace.id, pid
 
+    def test_manual_state_parity_and_reported_post_recovery(self):
+        from app.api import distribution as d
+        from app.services import (autopilot_media_validation as media, clip_delivery_service as export,
+                                  clip_library_service as library, media_hosting)
+        from app.services.replenishment_service import evaluate_refill
+        from app.services.portfolio_metrics import export_progress
+        from fastapi import HTTPException
+        factory, workspace, pid = self.due_plan("Instagram Reels")
+        self.enterContext(patch.object(export, "SessionLocal", factory))
+        self.enterContext(patch.multiple(library, SessionLocal=factory, RESULTS_DIR=media.RESULTS_DIR,
+                                         BACKEND_DIR=media.BACKEND_DIR))
+        self.enterContext(patch("app.services.provider_registry.live_publishing_enabled",return_value=True))
+        self.enterContext(patch.object(media_hosting, "media_hosting_configured", return_value=True))
+        upload = self.enterContext(patch.object(media_hosting,"stage_clip_media"))
+        for state in ("manual","confirmed_unpublished","suspended","awaiting_approval","reported_posted"):
+            with self.subTest(state=state):
+                if state != "manual":
+                    with factory() as db:
+                        stamp = d.calendar(db)["plans"][0]["updated_at"]
+                    extra = dict(post_url="https://www.instagram.com/reel/example/",
+                                 published_at=datetime.now(timezone.utc)) if state == "reported_posted" else {}
+                    with factory() as db:
+                        d.record_decision(pid, d.PlanChange(state=state, expected_updated_at=stamp,
+                                          reason="Checked fixture", **extra), db)
+                with factory() as db:
+                    plan = d.calendar(db)["plans"][0]
+                    allowed = state == "confirmed_unpublished"
+                    self.assertEqual(export.get_publishing_readiness(self.clip.id)["export_ready"], allowed)
+                    self.assertEqual(not plan["manual_blocker"], allowed)
+                    if allowed:
+                        self.assertEqual(d.download(pid, db).path, export.get_download_asset(self.clip.id)["path"])
+                        continue
+                    with self.assertRaises(HTTPException):
+                        export.get_download_asset(self.clip.id)
+                    with self.assertRaises(HTTPException):
+                        d.download(pid, db)
+                with factory() as db, self.assertRaises(HTTPException):
+                    d.stage_plan_media(pid, d.StageRequest(confirm_upload=True, expected_updated_at=plan["updated_at"]), db)
+                upload.assert_not_called()
+        with factory() as db:
+            blockers = evaluate_refill(db,workspace)["blockers"]
+            self.assertIn("owner_report_unverified",blockers)
+            self.assertNotIn("export_plans_pending",blockers)
+            self.assertNotIn("handoffs_unreconciled",blockers)
+            self.assertEqual(export_progress(db,workspace,datetime.now(timezone.utc))["planned_exports_count"],0)
+
+    def test_staging_receipt_bound_to_upload_and_plan(self):
+        import os
+        import httpx
+        from app.api import distribution as d
+        from app.services import media_hosting as host
+        from app.services.staging import staged_url
+        from app.services.delivery_journal import DeliveryBlocked
+        from app.models import ExportPlan, StagedMedia
+        from fastapi import HTTPException
+        factory, workspace, pid = self.due_plan("Threads")
+        with factory() as db:
+            stamp = d.calendar(db)["plans"][0]["updated_at"]
+        with factory() as db:
+            checked = d.record_decision(pid, d.PlanChange(state="confirmed_unpublished",
+                expected_updated_at=stamp,reason="Checked fixture"),db)
+        body = d.StageRequest(confirm_upload=True,expected_updated_at=checked["updated_at"])
+        self.enterContext(patch.dict(os.environ, GLOBAL_DRY_RUN="true", CLIPFLOW_LIVE_PUBLISHING_ENABLED="1",
+            CLIPFLOW_MEDIA_HOST_ENDPOINT="https://storage.example.com", CLIPFLOW_MEDIA_HOST_BUCKET="fixtures",
+            CLIPFLOW_MEDIA_HOST_ACCESS_KEY="fixture", CLIPFLOW_MEDIA_HOST_SECRET_KEY="fixture",
+            CLIPFLOW_MEDIA_HOST_PUBLIC_BASE_URL="", CLIPFLOW_META_MEDIA_BASE_URL="https://wrong.example.com"))
+        transport = self.enterContext(httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200))))
+        send = host.stage_clip_media
+        uploaded = []
+        def fake(*args, **kwargs):
+            result = send(*args, **kwargs, http=transport)
+            uploaded.append(result)
+            return result
+        self.enterContext(patch.object(host,"stage_clip_media",side_effect=fake))
+        with factory() as db, self.assertRaises(HTTPException):
+            d.stage_plan_media(pid,body,db)
+        with patch.dict(os.environ,GLOBAL_DRY_RUN="false"):
+            with factory() as db, self.assertRaises(HTTPException):
+                d.stage_plan_media(pid,body.model_copy(update={"confirm_upload":False}),db)
+            self.assertFalse(uploaded)
+            with factory() as db:
+                receipt = d.stage_plan_media(pid,body,db)
+            self.assertNotIn("media_url",receipt)
+            with factory() as db, self.assertRaises(HTTPException):
+                d.stage_plan_media(pid,body,db)
+            self.assertEqual(len(uploaded),1)
+            with factory() as db:
+                plan = db.get(ExportPlan,pid)
+                digest = receipt["media_sha256"]
+                self.assertEqual(staged_url(db,plan,digest),uploaded[0]["media_url"])
+                preview = d.approval_preview(pid,d.ApprovalPreview(),db)
+                self.assertNotIn("X-Amz",str(preview))
+                self.assertEqual(preview["location_hash"],db.get(StagedMedia,pid).location_hash)
+                with self.assertRaises(DeliveryBlocked):
+                    staged_url(db,plan,"0"*64)
+                with patch.dict(os.environ,CLIPFLOW_MEDIA_HOST_BUCKET="changed"), self.assertRaises(DeliveryBlocked):
+                    staged_url(db,plan,digest)
+                plan.planned_at += timedelta(minutes=5)
+                with self.assertRaises(DeliveryBlocked):
+                    staged_url(db,plan,digest)
+                db.rollback()
+                db.get(StagedMedia,pid).expires_at = datetime.now(timezone.utc)
+                with self.assertRaises(DeliveryBlocked):
+                    staged_url(db,plan,digest)
+
+            from app.models import DestinationConnection
+            from app.services.provider_registry import dispatch_plan
+            with factory.begin() as db:
+                plan = db.get(ExportPlan,pid)
+                db.add(DestinationConnection(workspace_id=workspace, destination_id=plan.destination_id,
+                    platform="Threads",status="connected",external_account_id="123456789"))
+            with factory() as db:
+                stamp = d.calendar(db)["plans"][0]["updated_at"]
+                snapshot = d.approval_preview(pid,d.ApprovalPreview(),db)
+            with factory() as db:
+                grant = d.record_decision(pid,d.PlanChange(state="automatic",expected_updated_at=stamp,
+                    reason="Synthetic approval", confirm_automatic=True, fingerprint=snapshot["fingerprint"]),db)
+            with patch("app.services.provider_registry.submit") as submit:
+                dispatch_plan(factory,workspace,pid,expected_decision_id=grant["id"],http=transport,store=object())
+                adapter, authorize = submit.call_args.args[-2:]
+                self.assertEqual(adapter.upload.public_media_url,uploaded[0]["media_url"])
+                with factory() as db:
+                    self.assertTrue(authorize(db,db.get(ExportPlan,pid)))
+                    db.get(StagedMedia,pid).expires_at = datetime.now(timezone.utc)
+                    with self.assertRaises(DeliveryBlocked):
+                        authorize(db,db.get(ExportPlan,pid))
+
     def test_abandoned_plan_releases_unused_handoff(self):
         from app.api.distribution import calendar, PlanChange, record_decision, withdraw_handoff, Withdrawal
         from fastapi import HTTPException

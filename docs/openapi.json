@@ -4052,6 +4052,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StageRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -7085,6 +7095,25 @@
           "observed_at"
         ],
         "title": "SnapshotInput"
+      },
+      "StageRequest": {
+        "properties": {
+          "confirm_upload": {
+            "type": "boolean",
+            "title": "Confirm Upload"
+          },
+          "expected_updated_at": {
+            "type": "string",
+            "title": "Expected Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "confirm_upload",
+          "expected_updated_at"
+        ],
+        "title": "StageRequest"
       },
       "UpdateProfileBody": {
         "properties": {

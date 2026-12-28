@@ -67,5 +67,5 @@ __all__ += ["MetricSnapshot", "ReplenishmentRun", "CleanupEvent", "DestinationCo
             "WorkerHeartbeat", "OperationalAlert", "PanelSession", "PanelVote", "QuarantinedClip",
             "AutoSourcingConfig", "AutoSourcingRun", "ContentProfile"]
 
-from app.models.plan_decision import PlanDecision, EditLineage
-__all__ += ["PlanDecision", "EditLineage"]
+from app.models.plan_decision import PlanDecision, EditLineage, StagedMedia
+__all__ += ["PlanDecision", "EditLineage", "StagedMedia"]

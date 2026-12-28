@@ -6,7 +6,7 @@
 
 [Current local panel architecture, delivery requirements and quarantine lifecycle](Panel-audit.md)
 
-> **Version:** V2.0 Multi-Profile Platform (Schema Revision `0020`, 103 OpenAPI paths, 33 application tables, 13 Next.js routes)
+> **Version:** V2.0 Multi-Profile Platform (Schema Revision `0020`, 106 OpenAPI paths, 33 application tables, 13 Next.js routes)
 > **Updated:** 27 December 2026
 > **Scope:** Centralized autonomous multi-profile, multi-niche, multi-account content clipping & social media publishing platform (`R01–R13`, `B00–B12`, Test Crowd, 30-Day Quarantine, Comma/Excel YouTube Import, 3-Day Inactivity Auto-Sourcing, Hybrid Owner Direct-Publish, and Multi-Profile Brand OS).
 
@@ -141,7 +141,15 @@ Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `do
 
 ---
 
-## 6. REST API Surface (103 Paths)
+## V2 review and operations
+
+- `GET /api/v1/clips?view=review` selects pending groups before pagination. Supply `focus` with a pending clip ID to open that member on its page. `view=schedule` lists individual approvals after removing existing handoffs. The default library retains each record. Health and profile summaries distinguish review groups, unique media, copies and unverified files.
+- `GET /api/v1/clips/{clip_id}/poster` selects a frame locally. `GET /api/v1/clips/{clip_id}/comparison` suggests same-source cuts with at least 50% overlap and samples frames for up to eight additional similar-length clips. Suggestions are advisory. They cannot change a decision or prove originality.
+- A pending duplicate requires human review. An approved or queued copy in this profile blocks a second approval. Reuse after rejection or across profiles requires a reason and `confirm_reuse` on approval. Inspect the decision history first. In Schedule, follow each permission link to its source. Existing handoffs report `video_id` and current `rights_confirmed`. The API checks permissions again for the proposed export time. Reconcile overdue plans before retrying.
+- `GET /api/v1/operations/workers` reports process state, check-ins, queue activity and host resources. Use Processing to issue a confirmed POST from the loopback UI on port 3000 with `X-ClipFlow-Control: local-only`. Select 1–4 slots for all active profiles, up to one job per profile. Processing runs real queued work with installed local models. Missing models can fail jobs. Supervisor preview skips discovery and records operational history. Neither managed process inherits provider credentials. A crashing process gets up to two restarts. Retry interrupted jobs manually. Standalone workers remain under their original operator’s control.
+- Analytics returns an `editorial` section. Each verified plan contributes its latest observation. Compare retention within one platform, with at least three measured posts per duration group and two groups before suggesting a test. Missing data remains unknown. An observed difference cannot establish causation.
+
+## 6. REST API Surface (106 Paths)
 
 Full machine-readable contract: `docs/openapi.json`.
 

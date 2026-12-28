@@ -29,6 +29,8 @@ Processing is separate. After authorizing model downloads and any API spend, run
 
 Home opens the current profile’s review queue, export exceptions, source permissions and worker check-ins. Profiles compares all brands in one view. Content groups Sources, Discovery, Processing and Clip library. Review includes the video queue and Test crowd. Publishing groups Schedule and Accounts. Analytics shows measured performance. Autopilot and Settings remain accessible from the sidebar.
 
+Review groups identical files while preserving every attempt and decision in Clip library. Open a group to compare decisions, inspect the opening hook and check for overlapping cuts. Arrow keys move between clips. Alt+A and Alt+R ask for confirmation. A draft note stays in the current browser tab until submitted or cleared. Schedule shows the remaining checks for approved clips and links to the relevant permissions.
+
 Use **Sources → Source library → Source rights** to replace any generic import confirmation with evidence for the specific video. Confirm only the permissions you actually hold. Retrieval and queueing cannot grant redistribution or commercial rights. The API rejects requests to set `auto_rights` or `auto_record_rights` to true. Existing records are preserved for audit.
 
 Human Review overrides conflicting stored settings. Switching review modes pauses an existing policy. Choose Hybrid review before enabling automatic approval, then inspect the paused policy in Autopilot. A daily goal is a planning target. Destination limits govern scheduling. Caption style changes apply to new renders.
@@ -38,6 +40,8 @@ Check the destination before retrying a past-due export. Missing delivery confir
 ## Running multiple profiles
 
 Use **Profiles** to create or resume each brand. Select a different profile in each browser tab. Each tab keeps its own selection across reloads. A fresh tab defaults to the default workspace unless the browser copied an opener's session. The profile cards show queued, running, failed and interrupted jobs plus recent supervisor status.
+
+**Processing → Local workers** controls all active profiles on this machine. Starting Processing runs queued jobs with installed local models. Supervisor preview records local checks with external discovery, delivery and cleanup execution disabled. Stop and restart only apply to workers started by this API instance. See the [runbook](docs/DOCUMENTATION.md) for limits.
 
 From `backend/`, preview the next two processing slots without starting jobs, downloading models, recording heartbeats or changing attempts.
 
@@ -63,7 +67,7 @@ Export `CLIPFLOW_WATERMARKS='{"default":"@YourHandle"}'` in the processing worke
 
 In a disposable backend copy with external credentials unset run `.venv/bin/python -m unittest discover -s tests -q`. Tests build local Alembic databases and synthetic assets. No private database, model download or existing storage is required. Expected failure-injection traces can appear in a passing run. Check the process exit code and final summary.
 
-In frontend/ use Node 26 as recorded in docs/runtime-versions.txt. Run `npm test`, `npm run lint`, `node_modules/.bin/tsc --noEmit --incremental false` and `npm run build`. Webpack and Turbopack use the same Tailwind PostCSS plugin. Both production builds check for compiled layout and navigation rules. The default production build uses Webpack. `npm run build:turbo` retains the Turbopack path for hosts that permit worker port binding. Node tests cover download policy, display helpers, per-tab selection and profile-specific media URLs. For an optional browser regression, run the frontend and uncredentialed API on loopback with two playable pending clips in the default profile and Chrome installed. With playwright-core 1.50.1 available via Node module resolution or NODE_PATH, run `node tests/workspace-smoke.mjs`. It checks all 13 screens at 1390 and 375 pixels, opens a specific clip, advances the queue and blocks browser writes.
+In frontend/ use Node 26 as recorded in docs/runtime-versions.txt. Run `npm test`, `npm run lint`, `node_modules/.bin/tsc --noEmit --incremental false` and `npm run build`. Webpack and Turbopack use the same Tailwind PostCSS plugin. Both production builds check for compiled layout and navigation rules. The default production build uses Webpack. `npm run build:turbo` retains the Turbopack path for hosts that permit worker port binding. Node tests cover download policy, display helpers, per-tab selection and profile-specific media URLs. For an optional browser regression, run the frontend and uncredentialed API on loopback with two playable pending groups in the default profile and Chrome installed. With playwright-core 1.50.1 available via Node module resolution or NODE_PATH, run `node tests/workspace-smoke.mjs`. It checks all 13 screens at 1390 and 375 pixels, opens a specific clip, checks navigation, draft restoration and the permissions link when present, and blocks browser writes.
 
 ## Internal handoff
 
@@ -122,7 +126,7 @@ Schedule also checks planned files locally across all six V1 platforms (`POST /a
 
 ## Optional offline workload
 
-In a disposable backend copy with external credentials unset, run the following command. Five generated inputs are processed in a temporary workspace. Allow time and disk space for 50 FFmpeg renders and a separate two-profile check. Append `-k two_profile` to run only the concurrent render check. The transcript, selected intervals and scoring responses are synthetic. This drill measures local pipeline behavior only.
+In a disposable backend copy with external credentials unset, run the following command. Five generated inputs are processed in a temporary workspace. Allow time and disk space for 50 FFmpeg renders and a separate five-profile check with four simultaneous slots. Append `-k five_profile` to run only the concurrent render check. The transcript, selected intervals and scoring responses are synthetic. This drill measures local pipeline behavior only.
 
 ```sh
 .venv/bin/python -m unittest discover -s tests -p workload_50.py -q

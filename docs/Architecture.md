@@ -1,10 +1,18 @@
-# Architecture and contracts · 2026-12-24
+# Architecture and contracts · 2026-12-27
 
 [Import videos from links or Excel](Imports.md)
 
 [Review automation, shortlist, worker controls and verified feedback](Automation.md)
 
 [Current local panel architecture, delivery requirements and quarantine lifecycle](Panel-audit.md)
+
+## V2 media identity and local workers
+
+Before rendering, rank candidates in the current profile and skip intervals that overlap at least 90% of the longer cut. The check covers selected cuts and completed, available, quality-accepted renders from the same video or matching uploaded source hash. Record skipped candidate IDs and fill remaining slots from lower-ranked moments. This can also skip a deliberate rerender in a new job for the same source. Explicit caption editing remains separate.
+
+The review index checks media location, job, quality and length. For equal-size candidates it uses SHA-256 cached against file metadata. A missing file remains a separate unverified record. Only verified exact matches collapse into a group. Portfolio checks surface a reuse flag without other profiles’ titles or decisions. Approval and internal handoff enforce reuse rules. A human reuse decision records a digest in the reviewer identifier and a reason. Changing the bytes invalidates that confirmation. These checks leave individual attempts and historical decisions intact. Reads still scale with library size and cold reads can require hashing large files.
+
+One local API process owns the managed child handles. Child startup uses an allowlist of environment variables, local models and offline supervision. A filesystem lock prevents overlapping supervisors on the same installation. Process state and persisted heartbeats are separate signals. A stale heartbeat never authorizes signalling an arbitrary PID. Run a single API instance on loopback.
 
 ## Runtime
 
@@ -50,7 +58,7 @@ The supervisor and standalone profile pools recheck admission at slot entry. Rev
 
 ## HTTP surface
 
-[OpenAPI](openapi.json) lists all 103 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
+[OpenAPI](openapi.json) lists all 106 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
 
 | Group | Operations |
 |---|---|

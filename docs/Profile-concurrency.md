@@ -24,7 +24,7 @@ The private checkout also contained pending edits for parallel admission, worker
 2. In `backend/`, run `.venv/bin/python -m app.workers.processing_worker --dry-run --concurrency 2`. The preview reads available slots and honors the global generation pause. It leaves existing running attempts untouched.
 3. After authorizing the configured inference providers and any model downloads, run `.venv/bin/python -m app.workers.processing_worker --concurrency 2` to execute work. Use one instance per library. Stop it gracefully before changing the slot count. Check **Profiles** for running and queued counts. Retry interrupted attempts manually from **Processing**.
 4. For a separate supervisor preview, use an isolated, uncredentialed installation and run `.venv/bin/python -m app.workers.supervisor --once --concurrency 2`. This can write local run history, alerts and heartbeats. Configured discovery can access external services. The supervisor does not start the processing, panel or feedback workers.
-5. To run just the offline concurrent render check, use `.venv/bin/python -m unittest discover -s tests -p workload_50.py -k two_profile -q` in a disposable backend copy without credentials.
+5. To run just the offline concurrent render check, use `.venv/bin/python -m unittest discover -s tests -p workload_50.py -k five_profile -q` in a disposable backend copy without credentials.
 
 ## Limits
 

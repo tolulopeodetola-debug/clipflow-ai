@@ -23,13 +23,13 @@ from app.models import (
     ClipAutopilot,
     ClipScore,
     PublishingHandoff,
-    ReviewDecision,
     Video,
 )
-from app.services.autopilot_config import get_default_autopilot_configuration
+from app.services.review_policy import paused_policy
 from app.services.autopilot_handoff_service import (
     AutopilotHandoffError,
     serialize_handoff,
+    require_latest_human_approval,
     verify_existing_handoff,
 )
 from app.services.autopilot_media_validation import (
@@ -114,7 +114,7 @@ def create_owner_direct_handoff(
             workspace_id=workspace_id,
             version=(max_ver or 0) + 1,
             is_active=True,
-            configuration=get_default_autopilot_configuration().to_dict(),
+            configuration=paused_policy(db, workspace_id),
         )
         db.add(policy)
         db.flush()
@@ -132,27 +132,7 @@ def create_owner_direct_handoff(
     if score is None:
         raise AutopilotHandoffError("A persisted final score record is required before handoff.")
 
-    # Latest approval ReviewDecision (required FK on PublishingHandoff)
-    review_decision = db.scalar(
-        select(ReviewDecision)
-        .where(
-            ReviewDecision.clip_asset_id == clip.id,
-            ReviewDecision.decision == "approved",
-        )
-        .order_by(ReviewDecision.created_at.desc(), ReviewDecision.id.desc())
-        .limit(1)
-    )
-    if review_decision is None:
-        review_decision = ReviewDecision(
-            clip_asset_id=clip.id,
-            decision="approved",
-            previous_status="pending_review",
-            reason=clean_reason,
-            created_at=now,
-        )
-        db.add(review_decision)
-        db.flush()
-
+    review_decision = require_latest_human_approval(db, clip.id)
     approved_at = review_decision.created_at
     if approved_at.tzinfo is None:
         approved_at = approved_at.replace(tzinfo=timezone.utc)
@@ -204,7 +184,8 @@ def create_owner_direct_handoff(
             .order_by(AutopilotEvent.state_version.desc())
             .limit(1)
         )
-        if approval_event is None:
+        if (approval_event is None or approval_event.actor != "human"
+                or approval_event.created_at != review_decision.created_at):
             base_ver += 1
             approval_event = AutopilotEvent(
                 clip_autopilot_id=lifecycle.id,
@@ -286,13 +267,13 @@ def create_owner_direct_handoff(
             "checks": {
                 "workspace_confirmed": True,
                 "policy_active": True,
-                "autopilot_enabled": True,
-                "automatic_handoff_enabled": True,
+                "owner_requested_handoff": True,
+                "owner_approval_confirmed": True,
                 "lifecycle_approved": True,
                 "review_approved": True,
                 "approval_provenance_confirmed": True,
-                "scoring_eligible": True,
-                "score_validation_passed": True,
+                "final_score_recorded": True,
+                "owner_direct_mode": True,
                 "processing_completed": True,
                 "quality_accepted": True,
                 "media_validation_passed": True,

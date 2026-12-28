@@ -319,6 +319,8 @@ def acquire_sources(links: str = Form(""), creator: str = Form(""), niche: str =
     """One row per line or comma-separated links, optional tab-separated media URL, or Excel columns A through D."""
     if permission != "authorized":
         raise HTTPException(403, "Confirm permission to retrieve the selected files.")
+    if auto_rights:
+        raise HTTPException(422, "Record documented rights separately for each video in Sources.")
     if bool(file) == bool(links.strip()):
         raise HTTPException(422, "Choose pasted links or one workbook.")
     if file:
@@ -351,7 +353,6 @@ def acquire_sources(links: str = Form(""), creator: str = Form(""), niche: str =
                         row,
                         queue,
                         youtube_approved=youtube_approved,
-                        auto_rights=auto_rights,
                     )
             except HTTPException as exc:
                 result = dict(status="failed", detail=exc.detail)
@@ -394,6 +395,9 @@ def auto_sourcing_status(discover: bool = Query(False), db: Session = Depends(ge
 @router.put("/auto-sourcing")
 def auto_sourcing_update(body: AutoSourcingConfigBody, db: Session = Depends(get_db)):
     from app.services.auto_sourcing_service import serialize_config, update_config
+
+    if body.auto_record_rights:
+        raise HTTPException(422, "Automatic permission grants are disabled.")
 
     db.execute(text("BEGIN IMMEDIATE"))
     workspace = get_default_workspace(db).id

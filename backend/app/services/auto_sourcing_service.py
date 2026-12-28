@@ -71,7 +71,7 @@ def serialize_config(record: AutoSourcingConfig) -> dict:
         "max_videos_per_run": int(record.max_videos_per_run),
         "auto_approve_youtube_download": bool(record.auto_approve_youtube_download),
         "auto_queue_clipping": bool(record.auto_queue_clipping),
-        "auto_record_rights": bool(record.auto_record_rights),
+        "auto_record_rights": False,
         "target_platforms": list(record.target_platforms_json or ["YouTube Shorts"]),
         "updated_at": _iso(record.updated_at),
     }
@@ -584,7 +584,6 @@ def run_auto_sourcing(
                             ),
                             queue=cfg_snapshot["auto_queue_clipping"],
                             youtube_approved=cfg_snapshot["auto_approve_youtube_download"],
-                            auto_rights=cfg_snapshot["auto_record_rights"],
                         )
                 except Exception as exc:
                     res = {"status": "failed", "detail": str(exc)[:300]}

@@ -11,11 +11,10 @@ import tempfile
 import time
 from urllib.parse import urlsplit, urlunsplit
 
-from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import select, text
 
-from app.models import ContentRightsEvidenceRecord, ProcessingJob, SourceEntry, Video
+from app.models import ProcessingJob, SourceEntry, Video
 from app.services import drive_import, video_service
 from app.services.local_inference import local_enabled
 from app.services.processing_job_service import serialize_job
@@ -115,37 +114,7 @@ def enqueue(db, workspace, video_id):
     return result
 
 
-def ensure_import_rights(db, workspace: str, video_id: str, *, reference: str = "Operator confirmed rights on import") -> None:
-    """Record operator-attested rights if the video has no active rights evidence yet."""
-    existing = db.scalar(
-        select(ContentRightsEvidenceRecord.id).where(
-            ContentRightsEvidenceRecord.workspace_id == workspace,
-            ContentRightsEvidenceRecord.video_id == video_id,
-            ContentRightsEvidenceRecord.revoked.is_(False),
-        )
-    )
-    if existing:
-        return
-    now = datetime.now(timezone.utc)
-    db.execute(text("BEGIN IMMEDIATE"))
-    db.add(
-        ContentRightsEvidenceRecord(
-            workspace_id=workspace,
-            video_id=video_id,
-            basis="creator_permission",
-            evidence_reference=reference[:2000],
-            verified_by="Workspace Owner",
-            editing_allowed=True,
-            redistribution_allowed=True,
-            commercial_use_allowed=True,
-            verified_at=now,
-            created_at=now,
-        )
-    )
-    db.commit()
-
-
-def import_row(db, workspace, batch, method, row, queue, *, youtube_approved: bool = False, auto_rights: bool = False):
+def import_row(db, workspace, batch, method, row, queue, *, youtube_approved: bool = False):
     number, link, creator, niche, media = row
     try:
         platform, identity = canonical(link)
@@ -186,8 +155,6 @@ def import_row(db, workspace, batch, method, row, queue, *, youtube_approved: bo
         result = acquire_file(db, workspace, entry_id, identity, url)
     else:
         return dict(status="needs_media", detail="Reference saved. Add an authorized file or Drive URL alongside it.")
-    if auto_rights and result.get("video_id"):
-        ensure_import_rights(db, workspace, result["video_id"])
     if queue:
         try:
             job = enqueue(db, workspace, result["video_id"])

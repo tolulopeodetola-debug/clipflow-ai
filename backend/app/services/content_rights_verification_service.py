@@ -278,6 +278,10 @@ def verify_content_rights(
                     "Unexpected revocation evidence."
                 )
 
+            # Historical import attestations covered retrieval, not commercial use.
+            if record.evidence_reference == "Operator confirmed rights on import" and not record.revoked:
+                return result(("documented_source_permission_required",), record.id, record.basis)
+
             evidence = ContentRightsEvidence(
                 basis=RightsBasis(record.basis),
                 evidence_reference=(

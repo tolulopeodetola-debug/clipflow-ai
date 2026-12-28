@@ -83,7 +83,13 @@ class SourcingFlowsTests(unittest.TestCase):
             "duration": 120,
         }
 
-    def test_1_single_youtube_link_retrieve_rights_and_queue(self):
+    def test_legacy_auto_rights_requests_rejected(self):
+        response = self.api.post(BASE + "/acquire", headers={"X-ClipFlow-Import": "authorized"},
+                                 data={"links": YT_1, "auto_rights": "true"})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.api.put(BASE + "/auto-sourcing", json={"auto_record_rights": True}).status_code, 422)
+
+    def test_1_single_youtube_link_retrieve_and_queue(self):
         with (
             patch.object(youtube_import.subprocess, "run", side_effect=self._fake_yt_dlp),
             patch.object(youtube_import, "fetch_video_metadata", side_effect=self._fake_metadata),
@@ -96,7 +102,6 @@ class SourcingFlowsTests(unittest.TestCase):
                     "niche": "Gaming",
                     "queue": "true",
                     "youtube_approved": "true",
-                    "auto_rights": "true",
                 },
             )
         self.assertEqual(resp.status_code, 200, resp.text)
@@ -106,15 +111,14 @@ class SourcingFlowsTests(unittest.TestCase):
         self.assertIsNotNone(rows[0].get("video_id"))
         self.assertIsNotNone(rows[0].get("job_id"))
 
-        # Creator backfilled automatically from YouTube metadata & rights recorded
+        # Creator backfilled automatically from YouTube metadata without publishing rights
         entry = self.db.scalar(select(SourceEntry).where(SourceEntry.identity == "youtube:11111111111"))
         self.assertEqual(entry.creator, "BrookssGaming")
         self.assertEqual(entry.niche, "Gaming")
         rights = self.db.scalar(
             select(ContentRightsEvidenceRecord).where(ContentRightsEvidenceRecord.video_id == rows[0]["video_id"])
         )
-        self.assertIsNotNone(rights)
-        self.assertTrue(rights.editing_allowed)
+        self.assertIsNone(rights)
         self.assertIsNotNone(self.db.get(ProcessingJob, rows[0]["job_id"]))
 
     def test_2_comma_separated_youtube_links_register_and_acquire(self):
@@ -171,7 +175,7 @@ class SourcingFlowsTests(unittest.TestCase):
             resp = self.api.post(
                 BASE + "/acquire",
                 headers={"X-ClipFlow-Import": "authorized"},
-                data={"queue": "true", "youtube_approved": "true", "auto_rights": "true"},
+                data={"queue": "true", "youtube_approved": "true"},
                 files={"file": ("sources.xlsx", data.getvalue())},
             )
         self.assertEqual(resp.status_code, 200, resp.text)
@@ -199,7 +203,6 @@ class SourcingFlowsTests(unittest.TestCase):
                 "max_videos_per_run": 2,
                 "auto_approve_youtube_download": True,
                 "auto_queue_clipping": True,
-                "auto_record_rights": True,
             },
         )
         self.assertEqual(put.status_code, 200, put.text)
@@ -261,7 +264,7 @@ class SourcingFlowsTests(unittest.TestCase):
         self.assertEqual([v["video_id"] for v in dry["discovered_videos"]], [YT_NEW])
         self.assertEqual(dry["run"]["acquired_video_ids"], [])
 
-        # 2. Execute run downloads YT_NEW, attaches rights, and queues clipping job!
+        # 2. Execute run downloads YT_NEW, and queues clipping without granting rights.
         with (
             patch.object(youtube_import.subprocess, "run", side_effect=self._fake_yt_dlp),
             patch.object(youtube_import, "fetch_video_metadata", side_effect=self._fake_metadata),
@@ -283,7 +286,7 @@ class SourcingFlowsTests(unittest.TestCase):
         new_video_id = executed["run"]["acquired_video_ids"][0]
         new_job_id = executed["run"]["queued_job_ids"][0]
         self.assertIsNotNone(self.db.get(ProcessingJob, new_job_id))
-        self.assertIsNotNone(
+        self.assertIsNone(
             self.db.scalar(
                 select(ContentRightsEvidenceRecord).where(
                     ContentRightsEvidenceRecord.video_id == new_video_id

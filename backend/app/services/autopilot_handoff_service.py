@@ -11,6 +11,7 @@ from app.models import (
     AutopilotPolicy,
     AutopilotEvent,
     PublishingHandoff,
+    ReviewDecision,
 )
 
 from app.services.clip_library_service import clip_query
@@ -63,6 +64,19 @@ def serialize_handoff(record, *, changed):
     }
 
 
+def require_latest_human_approval(db, clip_id):
+    decisions = db.scalars(
+        select(ReviewDecision).where(ReviewDecision.clip_asset_id == clip_id)
+        .order_by(ReviewDecision.created_at.desc(), ReviewDecision.id.desc()).limit(2)
+        .execution_options(populate_existing=True)
+    ).all()
+    if (not decisions or decisions[0].decision != "approved"
+            or decisions[0].reviewer_type != "human"
+            or (len(decisions) > 1 and decisions[0].created_at == decisions[1].created_at)):
+        raise AutopilotHandoffError("The latest decision must be a documented human approval.")
+    return decisions[0]
+
+
 def verify_existing_handoff(
     db,
     *,
@@ -94,6 +108,12 @@ def verify_existing_handoff(
         raise AutopilotHandoffError(
             "Existing handoff identity is inconsistent."
         )
+
+    if isinstance(record.policy_snapshot, dict) and record.policy_snapshot.get("mode") == "owner_direct":
+        decision = require_latest_human_approval(db, clip.id)
+        if (decision.id != record.review_decision_id or record.approval_origin != "human"
+                or normalize_deadline_timestamp(decision.created_at) != normalize_deadline_timestamp(record.approved_at)):
+            raise AutopilotHandoffError("Owner approval changed. Review this handoff.")
 
     events = db.scalars(
         select(AutopilotEvent)

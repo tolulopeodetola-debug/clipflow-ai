@@ -179,10 +179,12 @@ def list_clips(
     sort_by="newest",
     page=1,
     page_size=20,
-    db=None,
+    db=None, view=None, focus=None,
 ):
 
     query = clip_query()
+    if view:
+        review_status = "approved" if view == "schedule" else "pending_review"
 
     if search and search.strip():
 
@@ -276,6 +278,13 @@ def list_clips(
         ws_id = active_workspace_filter_id(session)
         if ws_id is not None:
             query = query.where(Video.workspace_id == ws_id)
+
+        if view:
+            from app.services.clip_identity import grouped_page
+            if ws_id is None:
+                ws_id = session.scalar(select(Video.workspace_id).limit(1))
+            return grouped_page(session, query.order_by(sorting[sort_by], ClipAsset.id), ws_id,
+                                page, page_size, focus, view == "schedule")
 
         total = session.scalar(
             select(func.count())

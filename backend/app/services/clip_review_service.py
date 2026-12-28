@@ -84,6 +84,7 @@ def apply_review(
     clip_id: str,
     decision: str,
     reason: str | None = None,
+    *, confirm_reuse=False,
 ):
 
     clip_id = normalize_id(clip_id)
@@ -174,12 +175,23 @@ def apply_review(
                 "reopened": "reopen",
             }[decision]
 
+            reviewer = None
+            if decision == "approved":
+                from app.services.clip_identity import Catalogue, duplicate_gate
+                index = Catalogue(db, video.workspace_id, clip.file_size_bytes, portfolio=True)
+                issue = duplicate_gate(db, clip, video.workspace_id, approving=True,
+                                       reason=reason, confirmed=confirm_reuse, index=index)
+                if confirm_reuse and reason and any(index.conflict(clip.id)):
+                    reviewer = index.reuse_identifier(clip.id)
+                if issue:
+                    raise HTTPException(409, issue.replace("_", " ").capitalize())
+
             review = ReviewDecision(
                 clip_asset_id=clip.id,
                 decision=decision,
                 previous_status=previous_status,
                 reviewer_type="human",
-                reviewer_identifier=None,
+                reviewer_identifier=reviewer,
                 reason=reason,
                 created_at=datetime.now(timezone.utc),
             )
@@ -237,12 +249,13 @@ def apply_review(
 def approve_clip(
     clip_id: str,
     reason: str | None = None,
+    *, confirm_reuse=False,
 ):
 
     return apply_review(
         clip_id,
         "approved",
-        reason,
+        reason, confirm_reuse=confirm_reuse,
     )
 
 

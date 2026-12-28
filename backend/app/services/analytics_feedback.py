@@ -485,3 +485,49 @@ def score_calibration(db, workspace: str) -> dict:
         "tiers": tiers,
         "note": "Correlation between final predicted score and observed verified post performance.",
     }
+
+
+def editorial_feedback(db, workspace):
+    """Per-platform comparisons from the latest available observation of each verified post."""
+    from app.models import ClipScore
+    from app.services.clip_library_service import clip_query
+
+    latest = _latest_snapshots_per_plan(db, workspace)
+    if not latest:
+        return {"cuts": [], "duration_groups": [], "advice": []}
+    clips = {row[0].id: row for row in db.execute(clip_query().where(
+        Video.workspace_id == workspace, ClipAsset.id.in_([row.clip_asset_id for row in latest])))}
+    groups = defaultdict(list)
+    cuts = []
+    for row in latest:
+        if row.clip_asset_id not in clips:
+            continue
+        clip, moment, _, _ = clips[row.clip_asset_id]
+        duration = clip.duration_seconds
+        score = db.scalar(select(ClipScore.overall_score).where(
+            ClipScore.clip_asset_id == clip.id, ClipScore.scoring_stage == "final",
+            ClipScore.created_at <= row.observed_at).order_by(ClipScore.created_at.desc()).limit(1))
+        item = dict(clip_id=clip.id, title=clip.title, hook=moment.hook, platform=row.platform,
+                    duration=duration, score=score, retention=row.retention_pct, views=row.views,
+                    shares=row.shares, watch_seconds=row.watch_time_seconds, source=row.source)
+        cuts.append(item)
+        band = "Under 30s" if duration < 30 else "30–59s" if duration < 60 else "60s+"
+        groups[(row.platform, band)].append(item)
+
+    results, eligible = [], defaultdict(list)
+    for (platform, band), items in sorted(groups.items()):
+        retention = [item["retention"] for item in items if item["retention"] is not None]
+        group = dict(platform=platform, band=band, posts=len(items), measured=len(retention),
+                     retention=round(mean(retention), 1) if retention else None)
+        results.append(group)
+        if len(retention) >= 3:
+            eligible[platform].append(group)
+    advice = []
+    for platform, bands in eligible.items():
+        if len(bands) > 1:
+            top, runner = sorted(bands, key=lambda g: g["retention"], reverse=True)[:2]
+            gap = round(top["retention"] - runner["retention"], 1)
+            if gap > 0:
+                advice.append(f"{platform} · Test another {top['band']} cut. Average retention was "
+                              f"{gap} percentage points higher than {runner['band']} in this sample.")
+    return {"cuts": cuts[:12], "duration_groups": results, "advice": advice}

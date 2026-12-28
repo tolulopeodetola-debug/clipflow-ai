@@ -45,8 +45,8 @@ def seed(db, directory):
         relative = Path("storage/processing_results") / job.id / "attempt_1/assets" / f"{index}.mp4"
         path = directory / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        # Size/path checks only. Rendering tests use genuine encoded media.
-        path.write_bytes(b"synthetic-media")
+        # Distinct equal-length files. Duplicate tests explicitly reuse the same bytes.
+        path.write_bytes(f"synthetic-media-{index}".encode())
         clip = add(ClipAsset(candidate_id=candidate.id, title=candidate.title,
                              clip_path=str(relative), file_size_bytes=path.stat().st_size,
                              duration_seconds=45, quality_status="passed"))

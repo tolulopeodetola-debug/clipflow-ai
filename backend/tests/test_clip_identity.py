@@ -1,0 +1,111 @@
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+import isolated_data
+from app.models import Candidate, ClipAsset, Workspace, ReviewDecision, Video, ProcessingJob
+from app.services import autopilot_media_validation as media
+from app.services.clip_identity import Catalogue, choose_distinct, duplicate_gate, grouped_page, compare_cuts
+from app.services.clip_library_service import clip_query
+
+
+class ClipIdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.db = isolated_data.scoring_session(self)
+        self.ws = self.db.scalar(select(Workspace.id))
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.multiple(media, BACKEND_DIR=self.root,
+                                         RESULTS_DIR=self.root / "storage/processing_results"))
+        self.a, self.b = self.db.scalars(select(ClipAsset)).all()
+        for clip in [self.a, self.b]:
+            path = self.root / clip.clip_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x" * clip.file_size_bytes)
+
+    def test_distinct_fills_remaining_slots(self):
+        items = [dict(candidate_id=i, start=a, end=b) for i,(a,b) in
+                 enumerate([(1,40), (50,70), (51,70), (80,100)])]
+        selected, skipped = choose_distinct(items, 2, [(0, 40)])
+        self.assertEqual(skipped, [0,2])
+        self.assertEqual([c["candidate_id"] for c in selected], [1,3])
+
+    def test_grouping_focus_changed_bytes_and_overlap(self):
+        page = grouped_page(self.db, clip_query(), self.ws, 1, 10, self.b.id, False)
+        self.assertEqual(page["total"], 1)
+        self.assertEqual(page["clips"][0]["clip_id"], self.b.id)
+        self.assertEqual(page["clips"][0]["copies"][0]["clip_id"], self.a.id)
+        self.assertEqual(page["duplicate_records"], 1)
+        self.assertFalse(page["clips"][0]["rights_confirmed"])
+        (self.root / self.b.clip_path).write_bytes(b"a"*self.b.file_size_bytes)
+        self.assertEqual(Catalogue(self.db, self.ws).summary()["unique_media"], 2)
+        self.assertEqual(compare_cuts(self.db, self.ws, self.a.id)["matches"][0]["percent"], 100)
+
+    def test_unavailable_media_is_never_merged(self):
+        (self.root / self.b.clip_path).unlink()
+        summary = Catalogue(self.db, self.ws).summary()
+        self.assertEqual(summary["unverified_media"], 1)
+        self.assertEqual(summary["duplicate_records"], 0)
+
+    def test_automation_and_conflicting_review(self):
+        def gate(**kwargs):
+            return duplicate_gate(self.db, self.a, self.ws, **kwargs)
+        self.assertEqual(gate(automated=True), "duplicate_requires_human_review")
+        self.b.review_status = "approved"
+        self.assertTrue(gate(approving=True, reason="copy", confirmed=True))
+        self.b.review_status = "rejected"
+        self.db.commit()
+        self.assertTrue(gate(approving=True))
+        self.assertIsNone(gate(approving=True, confirmed=True, reason="Different audience"))
+        self.assertTrue(gate())
+        self.db.add(ReviewDecision(clip_asset_id=self.a.id, decision="approved", previous_status="pending_review",
+                                   reviewer_type="human", reviewer_identifier=Catalogue(self.db, self.ws).reuse_identifier(self.a.id),
+                                   reason="Reviewed prior rejection", created_at=datetime.now(timezone.utc)))
+        self.db.commit()
+        self.assertIsNone(gate())
+        for clip in (self.a, self.b):
+            (self.root / clip.clip_path).write_bytes(b"y" * clip.file_size_bytes)
+        self.assertEqual(gate(), "reopen_and_confirm_intentional_reuse")
+
+    def test_shared_media_warning_does_not_expose_peer(self):
+        peer = Workspace(name="Other", slug="other")
+        self.db.add(peer)
+        self.db.flush()
+        video = Video(workspace_id=peer.id, original_filename="private.mp4",
+                      stored_filename="private.mp4", file_size_bytes=100)
+        self.db.add(video)
+        self.db.flush()
+        job = ProcessingJob(video_id=video.id, status="completed", attempt_count=1)
+        self.db.add(job)
+        self.db.flush()
+        candidate = self.db.get(Candidate, self.b.candidate_id)
+        self.b.clip_path = self.b.clip_path.replace(candidate.processing_job_id, job.id)
+        candidate.processing_job_id = job.id
+        self.b.title = "Other workspace title"
+        path = self.root / self.b.clip_path
+        path.parent.mkdir(parents=True)
+        path.write_bytes((self.root / self.a.clip_path).read_bytes())
+        self.db.commit()
+        query = clip_query().where(Video.workspace_id == self.ws)
+        page = grouped_page(self.db, query, self.ws, 1, 20, self.b.id, False)
+        self.assertEqual(page["total"], 1)
+        self.assertTrue(page["clips"][0]["shared_media"])
+        self.assertEqual(page["clips"][0]["copies"], [])
+        self.assertNotIn(self.b.title, str(page))
+        self.assertNotIn(self.b.id, str(page))
+        self.assertTrue(duplicate_gate(self.db, self.a, self.ws, automated=True))
+
+    def test_schedule_can_reach_approval_21(self):
+        for version in range(2, 23):
+            self.db.add(ClipAsset(candidate_id=self.a.candidate_id, version=version,
+                title=f"Approval {version}", clip_path=f"missing/{version}.mp4",
+                file_size_bytes=version, duration_seconds=45, quality_status="passed",
+                review_status="approved"))
+        self.db.commit()
+        query = clip_query().where(ClipAsset.review_status == "approved").order_by(ClipAsset.version)
+        page = grouped_page(self.db, query, self.ws, 2, 20, None, True)
+        self.assertEqual((page["total"], page["count"], page["total_pages"]), (21, 1, 2))
+        self.assertEqual(page["clips"][0]["title"], "Approval 22")
+        self.assertIn("media_unavailable", page["clips"][0]["handoff_blockers"])

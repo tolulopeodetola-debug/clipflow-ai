@@ -97,7 +97,7 @@ class OfflineCapacity(unittest.TestCase):
         print("Seconds",round(elapsed,2),"New segments",metrics["new_segments_last_24h"],
               "Processing median",metrics["median_processing_seconds"],flush=True)
 
-    def test_two_profile_renders(self):
+    def test_five_profile_renders(self):
         """Real concurrent extraction, FFmpeg, QC and scoring persistence."""
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
@@ -115,7 +115,7 @@ class OfflineCapacity(unittest.TestCase):
                         "anullsrc=r=48000:cl=stereo", "-shortest", "-c:v", "libx264",
                         "-preset", "veryfast", "-c:a", "aac", str(media)], check=True, timeout=90)
         owners = {}
-        for slug in ("sport", "music"):
+        for slug in ("sport", "music", "science", "gaming", "design"):
             with self.factory.begin() as db:
                 profile = create_profile(db, name=slug, slug=slug, watermark_handle="@"+slug,
                                          framing_mode="pad", max_clips_per_video=1)
@@ -126,10 +126,13 @@ class OfflineCapacity(unittest.TestCase):
             job = jobs.create_job(vid)
             owners[vid] = (slug, profile["id"], job["job_id"])
 
-        together = Barrier(2, timeout=15)
+        together = Barrier(4, timeout=30)
+        from itertools import count
+        arrivals = count()
 
         def transcript(video_id, language):
-            together.wait()
+            if next(arrivals) < 4:
+                together.wait()
             slug = owners[video_id][0]
             self.assertEqual(get_active_profile_slug(), slug)
             self.assertEqual(clip_renderer.workspace_watermark(video_id), "@"+slug)
@@ -147,8 +150,8 @@ class OfflineCapacity(unittest.TestCase):
 
         with (patch.object(pipeline_service, "transcribe_audio", transcript),
               patch.object(pipeline_service, "detect_moments", moments),
-              ThreadPoolExecutor(max_workers=2) as pool):
-            self.assertEqual(list(pool.map(processing_worker.process_next_job, [2, 2])), [True, True])
+              ThreadPoolExecutor(max_workers=4) as pool):
+            self.assertEqual(list(pool.map(processing_worker.process_next_job, [4]*5)), [True]*5)
         assets = set()
         for vid, (slug, workspace, job_id) in owners.items():
             job = jobs.get_job(job_id)
@@ -162,4 +165,4 @@ class OfflineCapacity(unittest.TestCase):
             assets.add(result["clips"][0]["clip_asset_id"])
             metrics = production_metrics(self.db, workspace, datetime.now(timezone.utc))
             self.assertEqual(metrics["new_segments_last_24h"], 1)
-        self.assertEqual(len(assets), 2)
+        self.assertEqual(len(assets), 5)

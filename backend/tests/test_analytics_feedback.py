@@ -270,6 +270,9 @@ class AnalyticsFeedbackTests(unittest.TestCase):
 
         analytics = self.api.get(OPS_BASE + "analytics").json()
         self.assertEqual(analytics["views"], 2900)
+        self.assertEqual(len(analytics["editorial"]["cuts"]), 2)
+        self.assertEqual(sum(group["measured"] for group in analytics["editorial"]["duration_groups"]), 1)
+        self.assertEqual(analytics["editorial"]["advice"], [])
         stats = self.api.get("http://testserver/api/v1/profiles").json()["profiles"][0]["stats"]
         self.assertEqual(stats["verified_views"], 2900)
         self.assertIsNotNone(stats["last_verified_at"])

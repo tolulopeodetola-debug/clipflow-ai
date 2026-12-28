@@ -1,7 +1,7 @@
 """Read-only workspace reporting. No cleanup, model calls, or publishing."""
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AwareDatetime, Field, StrictBool
 from typing import Literal
 from uuid import UUID
@@ -20,7 +20,7 @@ from app.services.analytics_feedback import (
     AnalyticsSnapshotError,
     list_snapshots,
     record_snapshot,
-    score_calibration,
+    score_calibration, editorial_feedback,
     snapshot_summary,
 )
 from app.services.replenishment_service import evaluate_refill, recent_runs, run_replenishment
@@ -82,11 +82,14 @@ def operational_health(db: Session = Depends(get_db)):
             DestinationConnection.status == "connected",
         )
     ) or 0 if workspace else 0
+    from app.services.clip_identity import Catalogue
+    media = Catalogue(db, workspace).summary()
     workers = list_worker_health(db, now=now)
     active_alerts = list_alerts(db, workspace, include_acknowledged=False, limit=10) if workspace else []
     worker_issues = [row["worker_name"] for row in workers if row["status"] != "healthy" or row["stale"]]
     issues = len(worker_issues) + len(active_alerts) + progress["overdue_exports"] + permissions
     return {
+        **media,
         "status": "degraded" if issues else "ok",
         "worker_issues": worker_issues,
         "attention_count": issues,
@@ -161,6 +164,7 @@ def analytics(db: Session = Depends(get_db)):
             .where(SourceEntry.workspace_id == workspace, SourceEntry.status == "duplicate")),
         **delivery_summary(db, workspace),
         **snapshot_summary(db, workspace),
+        "editorial": editorial_feedback(db, workspace),
     }
 
 
@@ -289,3 +293,40 @@ def trigger_refill(body: RefillRunInput, db: Session = Depends(get_db)):
         )
     db.commit()
     return result
+
+
+class WorkerCommand(Input):
+    worker: Literal["processing", "supervisor"]
+    action: Literal["start", "stop", "restart"]
+    slots: int = Field(default=1, ge=1, le=4, strict=True)
+
+
+@router.get("/workers")
+def worker_status(db: Session = Depends(get_db)):
+    from app.services.worker_manager import workers, host_resources
+    from app.services.worker_controls import paused
+    from app.services.processing_job_service import preview_claims
+    health = list_worker_health(db)
+    managed = {key: worker.snapshot() for key, worker in workers.items()}
+    preview = preview_claims(managed["processing"]["slots"])
+    return {"managed": managed, "workers": health, "resources": host_resources(),
+            "running": preview["running"], "generation_paused": paused("generation"),
+            "waiting_profiles": len(preview["planned"])}
+
+
+@router.post("/workers")
+def manage_worker(command: WorkerCommand, request: Request, db: Session = Depends(get_db)):
+    from app.services.worker_manager import workers
+    if (not request.client or request.client.host not in {"127.0.0.1", "::1"}
+            or request.headers.get("origin") not in {"http://127.0.0.1:3000", "http://localhost:3000"}
+            or request.headers.get("x-clipflow-control") != "local-only"):
+        raise HTTPException(403, "Worker control is restricted to the local workspace.")
+    worker = workers[command.worker]
+    if command.action == "start" and any(
+            row["worker_name"] == command.worker and row["status"] not in {"not_started", "stopped"}
+            and not row["stale"] for row in list_worker_health(db)):
+        raise HTTPException(409, "Another worker recently checked in. Inspect it before starting.")
+    try:
+        return worker.control(command.action, command.slots)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(409, "Worker state changed or launch failed. Check local processes.") from exc

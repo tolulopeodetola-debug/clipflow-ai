@@ -290,6 +290,7 @@ def _profile_metrics(db, workspace_id: str) -> dict:
         for d in destinations
     ]
     from app.services.portfolio_metrics import export_progress, legacy_permission_ids
+    from app.services.clip_identity import Catalogue
     from app.services.analytics_feedback import _latest_snapshots_per_plan
 
     progress = export_progress(db, workspace_id, datetime.now(timezone.utc))
@@ -307,6 +308,7 @@ def _profile_metrics(db, workspace_id: str) -> dict:
         "destinations_count": len(accounts),
         "connected_accounts_count": sum(1 for a in accounts if a["connected"]),
         **progress,
+        **Catalogue(db, workspace_id).summary(),
         "next_export_at": _utc(progress["next_export_at"]),
         "last_verified_at": _utc(progress["last_verified_at"]),
         "pending_reviews": pending,

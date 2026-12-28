@@ -179,13 +179,16 @@ def calendar(db: Session = Depends(get_db)):
             select(DestinationConnection).where(DestinationConnection.workspace_id == workspace)
         ).all()
     } if workspace else {}
-    handoffs = db.execute(select(PublishingHandoff, ClipAsset.title)
-        .join(ClipAsset, ClipAsset.id == PublishingHandoff.clip_asset_id)
-        .where(PublishingHandoff.workspace_id == workspace)
+    handoffs = db.execute(clip_query()
+        .join(PublishingHandoff, ClipAsset.id == PublishingHandoff.clip_asset_id)
+        .with_only_columns(PublishingHandoff, ClipAsset.title, Video.id, maintain_column_froms=True)
+        .where(PublishingHandoff.workspace_id == workspace, Video.workspace_id == workspace)
         .order_by(PublishingHandoff.created_at.desc())).all()
+    rights = {video_id: verify_content_rights(db, workspace_id=workspace, video_id=video_id).confirmed
+              for video_id in {row[2] for row in handoffs}}
     plans = db.scalars(select(ExportPlan).where(
         ExportPlan.destination_id.in_([a.id for a in accounts]),
-        ExportPlan.handoff_id.in_([h.id for h, _ in handoffs])).order_by(ExportPlan.planned_at)).all()
+        ExportPlan.handoff_id.in_([h.id for h, _, _ in handoffs])).order_by(ExportPlan.planned_at)).all()
     latest_by_plan = {p.id: latest_delivery(db, p.id) for p in plans}
 
     def conn_payload(account):
@@ -233,8 +236,9 @@ def calendar(db: Session = Depends(get_db)):
             "spacing_minutes": a.spacing_minutes,
             "connected": bool(connections.get(a.id) and connections[a.id].status == "connected"),
             "connection": conn_payload(a)} for a in accounts],
-            "handoffs": [{"id": h.id, "title": title, "clip_id": h.clip_asset_id}
-                         for h, title in handoffs],
+            "handoffs": [{"id": h.id, "title": title, "clip_id": h.clip_asset_id,
+                          "video_id": video_id, "rights_confirmed": rights[video_id]}
+                         for h, title, video_id in handoffs],
             "plans": [{"id": p.id, "destination_id": p.destination_id, "handoff_id": p.handoff_id,
                        "planned_at": utc(p.planned_at), "status": p.status, "updated_at": utc(p.updated_at),
                        "latest_delivery": delivery_payload(p)}
@@ -255,6 +259,10 @@ def validate_handoff(db, workspace, handoff, when):
                                 clip=clip, workspace_id=workspace)
     except AutopilotHandoffError as exc:
         raise HTTPException(409, "Handoff failed revalidation.") from exc
+    from app.services.clip_identity import duplicate_gate
+    issue = duplicate_gate(db, clip, workspace)
+    if issue:
+        raise HTTPException(409, issue.replace("_", " ").capitalize())
     is_owner_direct = (
         isinstance(handoff.policy_snapshot, dict)
         and handoff.policy_snapshot.get("mode") == "owner_direct"

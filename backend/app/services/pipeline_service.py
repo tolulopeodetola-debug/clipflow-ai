@@ -12,6 +12,7 @@ from app.services.video_processing import extract_audio
 from app.services.transcription_service import transcribe_audio
 from app.services.moment_detection import detect_moments
 from app.services.clip_renderer import render_clip
+from app.services.clip_identity import previous_cuts, choose_distinct
 from app.services.quality_control import run_quality_control
 
 from app.services.processing_job_service import (
@@ -426,10 +427,9 @@ def execute_pipeline(job_id):
 
         moments = detect_moments(video_id)
 
-        candidates = select_candidates(
-            moments,
-            job["max_clips"],
-        )
+        ranked = select_candidates(moments, len(moments["candidates"]))
+        candidates, skipped = choose_distinct(ranked, job["max_clips"], previous_cuts(video_id))
+        result["skipped_repeated_intervals"] = skipped
 
         result["detected_candidates"] = len(
             moments["candidates"]
@@ -541,7 +541,7 @@ def execute_pipeline(job_id):
         if total == 0:
 
             result["message"] = (
-                "No suitable clip candidates were detected."
+                "All cuts overlap prior renders." if skipped else "No suitable clip candidates were detected."
             )
 
         elif result["summary"]["reviewable_clips"] == 0:

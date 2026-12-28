@@ -94,6 +94,8 @@ def get_clips(
         gt=0,
     ),
     sort_by: SortOption = "newest",
+    view: Literal["review", "schedule"] | None = None,
+    focus: UUID | None = None,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(
         default=20,
@@ -112,7 +114,7 @@ def get_clips(
         min_score=min_score,
         min_duration=min_duration,
         max_duration=max_duration,
-        sort_by=sort_by,
+        sort_by=sort_by, view=view, focus=str(focus) if focus else None,
         page=page,
         page_size=page_size,
         db=db,
@@ -219,6 +221,25 @@ def preview_clip(clip_id: str):
         path=path,
         media_type="video/mp4",
     )
+
+
+@router.get("/clips/{clip_id}/poster")
+def clip_poster(clip_id: str):
+    from app.services.clip_identity import poster, stamp
+    path = get_clip_preview_path(clip_id)
+    try:
+        jpg = poster(path, stamp(path))
+    except OSError:
+        jpg = None
+    if not jpg:
+        raise HTTPException(404, "Frame unavailable.")
+    return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "private, no-cache"})
+
+
+@router.get("/clips/{clip_id}/comparison")
+def clip_comparison(clip_id: UUID, db: Session = Depends(get_db)):
+    from app.services.clip_identity import compare_cuts
+    return compare_cuts(db, resolve_scoring_workspace(db), str(clip_id))
 
 
 @router.get("/candidates")

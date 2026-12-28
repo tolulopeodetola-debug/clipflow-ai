@@ -5,8 +5,12 @@ safe dry-run mode unless explicit --execute-* flags are supplied.
 """
 import argparse
 import json
+import os
+import fcntl
+import signal
+import threading
 from pathlib import Path
-from time import monotonic, sleep
+from time import monotonic
 
 from dotenv import load_dotenv
 
@@ -49,7 +53,10 @@ def _profile_pass(
             refill = run_replenishment(db, workspace, dry_run=not execute_refill)
             cleanup = execute_cleanup(db, workspace, dry_run=not execute_cleanup_flag)
             purge = execute_quarantine_purge(db, workspace, dry_run=not execute_cleanup_flag)
-        sourcing = run_auto_sourcing(factory, workspace, dry_run=not execute_refill)
+        if os.getenv("CLIPFLOW_OFFLINE_SUPERVISOR") == "1":
+            sourcing = {"run": {"status": "offline", "acquired_video_ids": []}}
+        else:
+            sourcing = run_auto_sourcing(factory, workspace, dry_run=not execute_refill)
         return {
             "refill_status": refill["run"]["status"],
             "auto_sourcing_status": sourcing["run"]["status"],
@@ -139,8 +146,34 @@ def main():
     init_db()
     from app.services.profiles_service import list_active_workspace_ids
 
+    if os.getenv("CLIPFLOW_OFFLINE_SUPERVISOR") == "1" and any((
+            args.execute_autopilot, args.execute_delivery, args.execute_refill, args.execute_cleanup)):
+        parser.error("Offline supervision only supports previews")
+    lock = Path(__file__).resolve().parents[2] / "storage" / "supervisor.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("a+") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error("Another supervisor is running.")
+        stop = threading.Event()
+        signal.signal(signal.SIGTERM, lambda *_: stop.set())
+        try:
+            run_loop(args, list_active_workspace_ids, stop)
+        finally:
+            if not args.once:
+                mark_stopped()
+
+
+def mark_stopped():
+    with SessionLocal.begin() as db:
+        for name in ("autopilot", "delivery", "lifecycle", "supervisor"):
+            record_heartbeat(db, name, status="stopped")
+
+
+def run_loop(args, list_active_workspace_ids, stop):
     cursors = {}
-    while True:
+    while not stop.is_set():
         with SessionLocal() as db:
             workspaces = list_active_workspace_ids(db)
         if not workspaces:
@@ -159,7 +192,7 @@ def main():
             print(json.dumps(output, default=str), flush=True)
             if args.once:
                 return
-        sleep(max(5, args.interval))
+        stop.wait(max(5, args.interval))
 
 
 if __name__ == "__main__":

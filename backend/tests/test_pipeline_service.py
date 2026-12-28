@@ -32,8 +32,8 @@ class PipelineServiceTests(unittest.TestCase):
                 "candidate_id": f"{self.video_id}_{index}",
                 "title": f"Candidate {index}",
                 "engagement_score": score,
-                "start": 0,
-                "end": 40,
+                "start": 40 * (index - 1),
+                "end": 40 * index,
             }
             for index, score in [(1, 70), (2, 95), (3, 85)]
         ]
@@ -53,6 +53,7 @@ class PipelineServiceTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
         dependencies = [
+            "previous_cuts",
             "get_job",
             "get_video_file",
             "update_job_progress",
@@ -72,6 +73,7 @@ class PipelineServiceTests(unittest.TestCase):
             self.mocks[name] = patcher.start()
             self.addCleanup(patcher.stop)
 
+        self.mocks["previous_cuts"].return_value = []
         self.mocks["get_job"].return_value = self.job
 
         self.mocks["get_video_file"].return_value = (

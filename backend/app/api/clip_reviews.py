@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.services.clip_review_service import (
     approve_clip,
@@ -17,6 +17,7 @@ router = APIRouter(
 
 
 class ReviewRequest(BaseModel):
+    confirm_reuse: StrictBool = False
 
     reason: str | None = Field(
         default=None,
@@ -33,6 +34,7 @@ def approve(
     return approve_clip(
         clip_id,
         request.reason if request else None,
+        confirm_reuse=bool(request and request.confirm_reuse),
     )
 
 

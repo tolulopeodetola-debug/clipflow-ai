@@ -201,7 +201,9 @@ def evaluate_autopilot_eligibility(
 
         clip, candidate, job, video = row
 
-        blockers = []
+        from app.services.clip_identity import duplicate_gate
+        duplicate = duplicate_gate(db, clip, workspace_id, automated=clip.review_status == "pending_review")
+        blockers = [duplicate] if duplicate else []
 
         warnings = []
 

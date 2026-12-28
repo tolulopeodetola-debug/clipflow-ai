@@ -71,6 +71,11 @@ def create_owner_direct_handoff(
     if clip.review_status != "approved":
         raise AutopilotHandoffError("Approve the clip in Reviews before sending it to Schedule.")
 
+    from app.services.clip_identity import duplicate_gate
+    issue = duplicate_gate(db, clip, workspace_id)
+    if issue:
+        raise AutopilotHandoffError(issue.replace("_", " ").capitalize())
+
     # Non-negotiable gate 1: confirmed source rights
     rights = verify_content_rights(db, workspace_id=workspace_id, video_id=video.id, now=now)
     if not rights.confirmed or not rights.evidence_id:

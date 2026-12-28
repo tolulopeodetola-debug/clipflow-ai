@@ -1000,6 +1000,43 @@
             }
           },
           {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "review",
+                    "schedule"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "View"
+            }
+          },
+          {
+            "name": "focus",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Focus"
+            }
+          },
+          {
             "name": "page",
             "in": "query",
             "required": false,
@@ -1158,6 +1195,87 @@
             "required": true,
             "schema": {
               "type": "string",
+              "title": "Clip Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/clips/{clip_id}/poster": {
+      "get": {
+        "tags": [
+          "Clip Library"
+        ],
+        "summary": "Clip Poster",
+        "operationId": "clip_poster_api_v1_clips__clip_id__poster_get",
+        "parameters": [
+          {
+            "name": "clip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Clip Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/clips/{clip_id}/comparison": {
+      "get": {
+        "tags": [
+          "Clip Library"
+        ],
+        "summary": "Clip Comparison",
+        "operationId": "clip_comparison_api_v1_clips__clip_id__comparison_get",
+        "parameters": [
+          {
+            "name": "clip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
               "title": "Clip Id"
             }
           }
@@ -3909,6 +4027,62 @@
         }
       }
     },
+    "/api/v1/operations/workers": {
+      "get": {
+        "tags": [
+          "Workspace operations"
+        ],
+        "summary": "Worker Status",
+        "operationId": "worker_status_api_v1_operations_workers_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Workspace operations"
+        ],
+        "summary": "Manage Worker",
+        "operationId": "manage_worker_api_v1_operations_workers_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/operations/settings": {
       "put": {
         "tags": [
@@ -6025,6 +6199,11 @@
       },
       "ReviewRequest": {
         "properties": {
+          "confirm_reuse": {
+            "type": "boolean",
+            "title": "Confirm Reuse",
+            "default": false
+          },
           "reason": {
             "anyOf": [
               {
@@ -6584,6 +6763,41 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WorkerCommand": {
+        "properties": {
+          "worker": {
+            "type": "string",
+            "enum": [
+              "processing",
+              "supervisor"
+            ],
+            "title": "Worker"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "start",
+              "stop",
+              "restart"
+            ],
+            "title": "Action"
+          },
+          "slots": {
+            "type": "integer",
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "Slots",
+            "default": 1
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "worker",
+          "action"
+        ],
+        "title": "WorkerCommand"
       },
       "YouTubePreview": {
         "properties": {

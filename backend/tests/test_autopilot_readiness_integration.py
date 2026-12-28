@@ -1041,6 +1041,10 @@ class TestAutopilotReadinessIntegration(unittest.TestCase):
                                       daily_limit=1, spacing_minutes=60), self.db)
         self.assertFalse(account["connected"])
         handoff = calendar(self.db)["handoffs"][0]
+        self.assertTrue(handoff["rights_confirmed"])
+        self.assertEqual(handoff["video_id"], self.video_id)
+        from app.services.clip_library_service import list_clips
+        self.assertEqual(list_clips(db=self.db, view="schedule")["total"], 0)
         self.db.commit()
         slot = Slot(destination_id=account["id"], handoff_id=handoff["id"],
                     planned_at=datetime.now(timezone.utc) + timedelta(days=2))

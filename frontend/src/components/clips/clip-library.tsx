@@ -3,6 +3,7 @@
 import { ClipScoringPanel } from "./clip-scoring-panel";
 
 import { useState } from "react";
+import Link from "next/link";
 
 import { ClipMetadataEditor } from "./clip-metadata-editor";
 
@@ -109,11 +110,12 @@ function ClipCard({
         className="relative flex aspect-[4/5] w-full items-center justify-center bg-zinc-950 disabled:cursor-not-allowed"
         aria-label={`Preview ${clip.title}`}
       >
+        {clip.preview_url && <video aria-hidden muted playsInline preload="metadata" src={getPreviewUrl(clip) + "#t=0.15"} className="absolute inset-0 size-full object-cover opacity-70"/>}
         <div className="absolute left-3 top-3">
           <StatusBadge status={clip.quality_status} />
         </div>
 
-        <div className="flex flex-col items-center gap-3">
+        <div className="relative flex flex-col items-center gap-3 rounded-xl bg-black/60 p-2">
           <div className="rounded-full bg-indigo-500/15 p-5 text-indigo-400">
             <Play size={28} />
           </div>
@@ -372,11 +374,12 @@ function ClipPreview({
 }
 
 interface ClipLibraryProps {
+  initialClip?: string;
   mode?: "library" | "review";
 }
 
 export function ClipLibrary({
-  mode = "library",
+  mode = "library", initialClip,
 }: ClipLibraryProps) {
 
   const isReviewQueue = mode === "review";
@@ -404,6 +407,8 @@ export function ClipLibrary({
   const [selectedClip, setSelectedClip] =
     useState<Clip | null>(null);
 
+  const [focus, setFocus] = useState(initialClip);
+  const [failedPreview, setFailedPreview] = useState<string>();
   const pageSize = 12;
 
   const params = new URLSearchParams({
@@ -442,6 +447,7 @@ export function ClipLibrary({
 
   const clips = clipsQuery.data?.clips ?? [];
 
+  const current = clips.find(c => c.clip_id === focus) ?? clips[0];
   const totalPages = clipsQuery.data?.total_pages ?? 0;
 
   const refreshing =
@@ -461,9 +467,9 @@ export function ClipLibrary({
   }
 
   return (
-    <div className="space-y-6 p-6 lg:p-8">
+    <div className="space-y-5">
 
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex items-center justify-between gap-3">
 
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">
@@ -472,9 +478,9 @@ export function ClipLibrary({
               : "Clip library"}
           </h1>
 
-          <p className="mt-2 text-sm text-zinc-400">
+          <p className="mt-2 hidden text-sm text-zinc-400 sm:block">
             {isReviewQueue
-              ? "Review clips awaiting a publishing decision."
+              ? "Watch each clip before deciding. Approval keeps it internal."
               : "Manage your AI-generated short-form content."}
           </p>
         </div>
@@ -489,12 +495,12 @@ export function ClipLibrary({
             size={16}
             className={refreshing ? "animate-spin" : ""}
           />
-          Refresh
+          <span className="sr-only sm:not-sr-only">Refresh</span>
         </button>
 
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {!isReviewQueue && <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
 
         {[
           {
@@ -535,29 +541,7 @@ export function ClipLibrary({
           </div>
         ))}
 
-      </div>
-
-      {isReviewQueue && (
-        <div className="rounded-xl border border-indigo-500/20 bg-indigo-500/5 p-4">
-
-          <p className="text-sm font-medium text-indigo-400">
-            Review queue
-          </p>
-
-          <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-            Clips awaiting review are prioritized by
-            engagement score by default. Approved and
-            rejected clips are removed from this queue.
-          </p>
-
-          <p className="mt-2 text-xs text-zinc-500">
-            Automatic approval deadlines and advanced
-            publishing scores will become available
-            when the autopilot engine is connected.
-          </p>
-
-        </div>
-      )}
+      </div>}
 
       {statsQuery.isError && (
         <div className="rounded-lg border border-red-500/30 p-4 text-sm text-red-400">
@@ -565,7 +549,8 @@ export function ClipLibrary({
         </div>
       )}
 
-      <div className={`${panel} space-y-4 p-4`}>
+      <details open={!isReviewQueue} className={`${panel} space-y-4 p-4`}>
+        <summary className="text-sm text-zinc-300">Filters · {clipsQuery.data?.total ?? "…"} clips · {formatStatus(sortBy)}</summary>
 
         <div className="flex flex-wrap items-center gap-3">
 
@@ -593,7 +578,7 @@ export function ClipLibrary({
           <select
             value={reviewStatus}
             aria-label="Review status"
-            disabled={isReviewQueue}
+            hidden={isReviewQueue}
             className={`${control} disabled:opacity-60`}
             onChange={(event) => {
               setReviewStatus(event.target.value);
@@ -651,13 +636,7 @@ export function ClipLibrary({
 
         </div>
 
-        <p className="text-xs text-zinc-500">
-          {clipsQuery.data
-            ? `${clipsQuery.data.total} matching clips`
-            : "Loading clips..."}
-        </p>
-
-      </div>
+      </details>
 
       {clipsQuery.isPending ? (
 
@@ -718,8 +697,54 @@ export function ClipLibrary({
 
         </div>
 
+      ) : isReviewQueue ? (
+        <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(240px,0.85fr)_minmax(300px,1fr)] 2xl:grid-cols-[minmax(280px,1fr)_minmax(320px,1fr)_240px]">
+          <section className="min-w-0 lg:sticky lg:top-20 lg:self-start">
+            <div className="flex min-h-52 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black">
+              {current.preview_url ? <video key={current.clip_id} src={getPreviewUrl(current)} controls playsInline preload="metadata"
+                onError={() => setFailedPreview(current.clip_id)} onCanPlay={() => setFailedPreview(undefined)}
+                aria-label={current.title} className="max-h-[58vh] w-full object-contain lg:max-h-[68vh]"/> : <p>Preview unavailable</p>}
+            </div>
+            <div className="mt-3 flex items-center justify-between gap-3 text-sm text-zinc-400">
+              <span>{formatDuration(current.duration_seconds)} · {current.width} × {current.height}</span>
+              <button className="flex items-center gap-1 text-indigo-300 disabled:opacity-40" disabled={clips.length < 2}
+                onClick={() => setFocus(clips[(clips.indexOf(current)+1)%clips.length].clip_id)}>Next clip <ChevronRight size={15}/></button>
+            </div>
+          </section>
+          <section key={current.clip_id} className="min-w-0 space-y-4">
+            <div className="flex flex-wrap gap-2"><StatusBadge status={current.quality_status}/><StatusBadge status={current.review_status}/></div>
+            <h2 className="text-xl font-semibold">{current.title}</h2>
+            <p className="truncate text-xs text-zinc-400">{current.source_filename}</p>
+            {current.preview_url && failedPreview !== current.clip_id ? <ClipReviewPanel clip={current} onUpdated={updated => {
+              if (updated.review_status !== "pending_review") {
+                if (clips.length === 1 && page > 1) setPage(page - 1);
+                const next = clips[(clips.indexOf(current) + 1) % clips.length];
+                setFocus(next?.clip_id === current.clip_id ? undefined : next?.clip_id);
+              }
+            }}/> : <p role="alert" className="text-sm text-amber-300">Preview unavailable. Check the render before making a decision.</p>}
+            {[
+              ["Quality report", <ClipQualityDetails key="quality" clipId={current.clip_id}/>],
+              ["Title and description", <ClipMetadataEditor key="metadata" clip={current} onUpdated={refresh}/>],
+              ["Scoring evidence", <ClipScoringPanel key="score" clipId={current.clip_id}/>],
+              ["Export and delivery", <ClipDeliveryPanel key="delivery" clip={current}/>],
+            ].map(([name, content]) => <details key={String(name)} className={panel + " p-4 text-sm"}>
+              <summary className="font-medium text-zinc-300">{name}</summary><div className="mt-3">{content}</div>
+            </details>)}
+            <Link className="text-sm text-indigo-300" href="/clips">Open clip library →</Link>
+          </section>
+          <section className="min-w-0 lg:col-span-2 2xl:col-span-1">
+            <h2 className="mb-3 font-semibold">In this queue</h2>
+            <div className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-1">
+              {clips.map((clip,i) => <button key={clip.clip_id} aria-pressed={clip === current}
+                className="flex items-center gap-3 rounded-xl border border-white/10 p-3 text-left text-sm text-zinc-300 hover:bg-white/5 aria-pressed:border-indigo-400/60 aria-pressed:bg-indigo-400/10"
+                onClick={() => setFocus(clip.clip_id)}>
+                <span className="text-xs text-indigo-300">{(page-1)*pageSize+i+1}</span>
+                <span className="line-clamp-2">{clip.title}</span>
+              </button>)}
+            </div>
+          </section>
+        </div>
       ) : (
-
         <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
 
           {clips.map((clip) => (

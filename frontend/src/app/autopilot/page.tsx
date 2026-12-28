@@ -89,7 +89,7 @@ export default function Autopilot() {
     mutationFn: () => apiRequest("/operator/policy", {method:"PUT", body:JSON.stringify({
       enabled: policy ? !config?.enabled : false, expected_updated_at: policy?.updated_at ?? null,
     })}),
-    onSettled: () => client.invalidateQueries({queryKey:["operator"]}),
+    onSettled: () => Promise.all(["operator","profiles","ops-health"].map(key => client.invalidateQueries({queryKey:[key]}))),
   });
   const runCycle = useMutation({
     mutationFn: (dryRun: boolean) => apiRequest<{processed_count: number; failed: number; handoffs: {queued: number; blocked: number}}>("/operator/autopilot/run", {
@@ -145,11 +145,11 @@ function ReviewEditor({policy}:{policy:NonNullable<Dashboard["policy"]>}) {
   const config = policy.configuration;
   const save = useMutation({
     mutationFn:(body:object)=>apiRequest("/operator/policy/review",{method:"PUT",body:JSON.stringify(body)}),
-    onSettled:()=>client.invalidateQueries({queryKey:["operator"]}),
+    onSettled:()=>Promise.all(["operator","profiles","ops-health"].map(key => client.invalidateQueries({queryKey:[key]}))),
   });
   return <details className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-5 text-sm">
     <summary className="cursor-pointer font-semibold">Review settings</summary>
-    <p>Changes keep automation paused. Existing deadlines stay in place. Changed policy settings may block prior export plans.</p>
+    <p>To move from mandatory human approval to hybrid review, edit the profile. Changes keep automation paused. Existing deadlines stay in place. Changed policy settings may block prior export plans.</p>
     <form className="grid gap-3" onSubmit={e=>{
       e.preventDefault();
       const data=new FormData(e.currentTarget);

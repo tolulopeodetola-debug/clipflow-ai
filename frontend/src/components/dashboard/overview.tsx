@@ -1,515 +1,131 @@
 "use client";
 
-import {
-  Video,
-  Sparkles,
-  Scissors,
-  Clock,
-  RefreshCw,
-  AlertCircle,
-  CheckCircle2,
-  HardDrive,
-  Film,
-  Play,
-} from "lucide-react";
-
+import Link from "next/link";
+import { ArrowRight, ChevronRight, RefreshCw, ShieldAlert, CalendarClock, CircleCheck, Activity, Play, ListRestart } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api/client";
-import {
-  useClipStats,
-  useVideos,
-  useJobs,
-  useRecentClips,
-} from "@/hooks/use-dashboard";
+import { useClipStats, useVideos, useJobs, useOperations } from "@/hooks/use-dashboard";
+import { getClips, getPreviewUrl } from "@/components/clips/clip-api";
+import { formatDuration, formatBytes, formatStatus } from "@/utils/format";
 
-import {
-  formatDuration,
-  formatBytes,
-  formatStatus,
-} from "@/utils/format";
+const surface = "rounded-2xl border border-white/10 bg-[#141419]";
+const action = "flex items-center gap-2 text-sm font-medium text-indigo-300 hover:text-indigo-100";
 
 export function Overview() {
   const stats = useClipStats();
   const videos = useVideos();
   const jobs = useJobs();
-  const recent = useRecentClips();
-  const queryClient = useQueryClient();
-  const opsHealth = useQuery({
-    queryKey: ["ops-health"],
-    queryFn: ({ signal }) =>
-      apiRequest<{
-        workers?: {
-          worker_name: string;
-          status: string;
-          last_seen_at: string | null;
-          items_processed: number;
-          last_error: string | null;
-        }[];
-        active_alerts?: {
-          id: string;
-          severity: string;
-          category: string;
-          message: string;
-          created_at: string;
-        }[];
-      }>("/operations/health", { signal }),
-    refetchInterval: 30000,
+  const ops = useOperations();
+  const queue = useQuery({
+    queryKey: ["clips", "review-preview"],
+    queryFn: ({signal}) => getClips(new URLSearchParams({
+      page_size: "4", sort_by: "highest_score", review_status: "pending_review",
+    }), signal),
+    refetchInterval: 15000,
   });
-  const ackAlert = useMutation({
-    mutationFn: (id: string) =>
-      apiRequest(`/operations/alerts/${id}/acknowledge`, { method: "POST" }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["ops-health"] }),
+  const client = useQueryClient();
+  const ack = useMutation({
+    mutationFn: (id: string) => apiRequest(`/operations/alerts/${id}/acknowledge`, {method: "POST"}),
+    onSettled: () => client.invalidateQueries({queryKey: ["ops-health"]}),
   });
-
-  const queries = [stats, videos, jobs, recent];
-
-  const loading = queries.some(
-    (query) => query.isPending
-  );
-
-  const failed = queries.some(
-    (query) => query.isError
-  );
-
-  const refreshing = queries.some(
-    (query) => query.isFetching
-  );
-
-  const refresh = () => {
-    queries.forEach((query) => {
-      void query.refetch();
-    });
-  };
-
-  if (loading) {
-    return (
-      <div className="space-y-6">
-        <div className="h-10 w-56 animate-pulse rounded-lg bg-zinc-800" />
-
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {[1, 2, 3, 4].map((item) => (
-            <div
-              key={item}
-              className="h-36 animate-pulse rounded-xl bg-zinc-900"
-            />
-          ))}
-        </div>
-
-        <div className="h-64 animate-pulse rounded-xl bg-zinc-900" />
-      </div>
-    );
-  }
-
-  if (
-    failed ||
-    !stats.data ||
-    !videos.data ||
-    !jobs.data ||
-    !recent.data
-  ) {
-    return (
-      <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-8">
-        <AlertCircle className="mb-4 h-8 w-8 text-red-400" />
-
-        <h2 className="text-xl font-semibold">
-          Unable to load dashboard
-        </h2>
-
-        <p className="mt-2 text-sm text-zinc-400">
-          Check that the FastAPI backend is running.
-        </p>
-
-        {queries
-          .filter((query) => query.isError)
-          .map((query, index) => (
-            <p
-              key={index}
-              className="mt-2 text-sm text-red-400"
-            >
-              {query.error?.message}
-            </p>
-          ))}
-
-        <button
-          onClick={refresh}
-          className="mt-5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white"
-        >
-          Try again
-        </button>
-      </div>
-    );
-  }
-
-  const data = stats.data;
-
-  const metrics = [
-    {
-      title: "Source videos",
-      value: videos.data.count,
-      icon: Video,
-      description: "Available source content",
-    },
-    {
-      title: "AI moments",
-      value: data.total_candidates,
-      icon: Sparkles,
-      description: "Detected content opportunities",
-    },
-    {
-      title: "Generated clips",
-      value: data.total_clips,
-      icon: Scissors,
-      description: "Rendered short-form videos",
-    },
-    {
-      title: "Pending review",
-      value: data.review_status.pending_review,
-      icon: Clock,
-      description: "Awaiting human approval",
-    },
-  ];
-
-  const pipeline = [
-    {
-      title: "Detected candidates",
-      count: data.total_candidates,
-    },
-    {
-      title: "Rendered candidates",
-      count: data.rendered_candidates,
-    },
-    {
-      title: "Pending review",
-      count: data.review_status.pending_review,
-    },
-    {
-      title: "Approved clips",
-      count: data.review_status.approved,
-    },
-  ];
-
-  const maximum = Math.max(
-    1,
-    ...pipeline.map((item) => item.count)
-  );
-
-  const jobCounts = {
-    queued: jobs.data.jobs.filter(
-      (job) => job.status === "queued"
-    ).length,
-
-    running: jobs.data.jobs.filter(
-      (job) => job.status === "running"
-    ).length,
-
-    completed: jobs.data.jobs.filter(
-      (job) => job.status === "completed"
-    ).length,
-
-    failed: jobs.data.jobs.filter(
-      (job) =>
-        job.status === "failed" ||
-        job.status === "interrupted"
-    ).length,
-  };
-
-  return (
-    <div className="space-y-7">
-
-      <div className="flex flex-wrap items-center justify-between gap-4">
-
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">
-            Overview
-          </h1>
-
-          <p className="mt-2 text-sm text-zinc-400">
-            Monitor your AI content production pipeline.
-          </p>
-        </div>
-
-        <button
-          onClick={refresh}
-          disabled={refreshing}
-          className="flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-sm hover:bg-zinc-800 disabled:opacity-50"
-        >
-          <RefreshCw
-            className={`h-4 w-4 ${
-              refreshing ? "animate-spin" : ""
-            }`}
-          />
-
-          Refresh
-        </button>
-
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-
-        {metrics.map((metric) => {
-          const Icon = metric.icon;
-
-          return (
-            <div
-              key={metric.title}
-              className="rounded-xl border border-zinc-800 bg-zinc-900 p-5"
-            >
-              <div className="flex items-center justify-between">
-                <p className="text-sm text-zinc-400">
-                  {metric.title}
-                </p>
-
-                <Icon className="h-5 w-5 text-indigo-400" />
-              </div>
-
-              <p className="mt-4 text-4xl font-bold tabular-nums">
-                {metric.value}
-              </p>
-
-              <p className="mt-2 text-xs text-zinc-500">
-                {metric.description}
-              </p>
-            </div>
-          );
-        })}
-
-      </div>
-
-      <div className="grid gap-5 xl:grid-cols-2">
-
-        <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
-
-          <h2 className="text-lg font-semibold">
-            Content pipeline
-          </h2>
-
-          <p className="mt-1 text-xs text-zinc-500">
-            Current library distribution
-          </p>
-
-          <div className="mt-6 space-y-5">
-
-            {pipeline.map((item) => (
-              <div key={item.title}>
-
-                <div className="mb-2 flex justify-between text-sm">
-                  <span className="text-zinc-400">
-                    {item.title}
-                  </span>
-
-                  <span className="font-medium">
-                    {item.count}
-                  </span>
-                </div>
-
-                <div className="h-2 overflow-hidden rounded-full bg-zinc-800">
-                  <div
-                    className="h-full rounded-full bg-indigo-500 transition-all"
-                    style={{
-                      width: `${item.count / maximum * 100}%`,
-                    }}
-                  />
-                </div>
-
-              </div>
-            ))}
-
-          </div>
-        </section>
-
-        <section className="rounded-xl border border-zinc-800 bg-zinc-900 p-6">
-
-          <h2 className="text-lg font-semibold">
-            Processing activity
-          </h2>
-
-          <p className="mt-1 text-xs text-zinc-500">
-            Automatically refreshed every five seconds
-          </p>
-
-          <div className="mt-6 grid grid-cols-2 gap-3">
-
-            {Object.entries(jobCounts).map(
-              ([status, count]) => (
-                <div
-                  key={status}
-                  className="rounded-lg border border-zinc-800 bg-zinc-950 p-4"
-                >
-                  <p className="text-xs capitalize text-zinc-400">
-                    {status}
-                  </p>
-
-                  <p className="mt-2 text-3xl font-semibold">
-                    {count}
-                  </p>
-                </div>
-              )
-            )}
-
-          </div>
-        </section>
-
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-3">
-
-        <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-5">
-          <CheckCircle2 className="mb-3 h-5 w-5 text-emerald-400" />
-
-          <p className="text-xs text-zinc-400">
-            Quality checks passed
-          </p>
-
-          <p className="mt-2 text-2xl font-bold">
-            {data.quality_status.passed}/{data.total_clips}
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-5">
-          <Film className="mb-3 h-5 w-5 text-indigo-400" />
-
-          <p className="text-xs text-zinc-400">
-            Generated content duration
-          </p>
-
-          <p className="mt-2 text-2xl font-bold">
-            {formatDuration(data.total_duration_seconds)}
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-5">
-          <HardDrive className="mb-3 h-5 w-5 text-indigo-400" />
-
-          <p className="text-xs text-zinc-400">
-            Generated clip storage
-          </p>
-
-          <p className="mt-2 text-2xl font-bold">
-            {formatBytes(data.total_file_size_bytes)}
-          </p>
-        </div>
-
-      </div>
-
-      {opsHealth.data && (
-        <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900 p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-lg font-semibold">Worker heartbeats & operational alerts</h2>
-              <p className="mt-1 text-xs text-zinc-500">
-                Run `python -m app.workers.supervisor` for unified supervised execution
-              </p>
-            </div>
-            <span className="text-xs text-zinc-400">
-              {opsHealth.data.active_alerts?.length ?? 0} active alert(s)
-            </span>
-          </div>
-          {opsHealth.data.workers && opsHealth.data.workers.length > 0 && (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              {opsHealth.data.workers.map((w) => (
-                <div key={w.worker_name} className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium capitalize text-zinc-200">{w.worker_name}</span>
-                    <span className={`rounded px-1.5 py-0.5 text-[10px] ${
-                      w.status === "healthy"
-                        ? "bg-emerald-500/20 text-emerald-300"
-                        : w.status === "not_started"
-                          ? "bg-zinc-800 text-zinc-400"
-                          : "bg-amber-500/20 text-amber-300"
-                    }`}>
-                      {formatStatus(w.status)}
-                    </span>
-                  </div>
-                  <p className="mt-2 text-zinc-500">
-                    {w.last_seen_at ? `Seen ${new Date(w.last_seen_at).toLocaleTimeString()}` : "Never started"}
-                  </p>
-                  {w.last_error && <p className="mt-1 truncate text-red-400" title={w.last_error}>{w.last_error}</p>}
-                </div>
-              ))}
-            </div>
-          )}
-          {opsHealth.data.active_alerts && opsHealth.data.active_alerts.length > 0 && (
-            <div className="space-y-2 pt-2">
-              {opsHealth.data.active_alerts.map((alert) => (
-                <div key={alert.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-800/50 bg-amber-950/20 px-4 py-2.5 text-xs">
-                  <div>
-                    <span className="font-semibold uppercase text-amber-300">{alert.severity}</span>
-                    <span className="mx-2 text-zinc-500">·</span>
-                    <span className="text-zinc-200">{alert.message}</span>
-                  </div>
-                  <button
-                    disabled={ackAlert.isPending}
-                    onClick={() => ackAlert.mutate(alert.id)}
-                    className="rounded border border-zinc-700 px-2.5 py-1 text-zinc-300 hover:bg-zinc-800"
-                  >
-                    Acknowledge
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      <section className="rounded-xl border border-zinc-800 bg-zinc-900">
-
-        <div className="border-b border-zinc-800 p-6">
-          <h2 className="text-lg font-semibold">
-            Recent clips
-          </h2>
-
-          <p className="mt-1 text-xs text-zinc-500">
-            Latest generated content
-          </p>
-        </div>
-
-        {recent.data.clips.length === 0 ? (
-          <p className="p-8 text-center text-sm text-zinc-500">
-            No clips have been generated yet.
-          </p>
-        ) : (
-          <div className="divide-y divide-zinc-800">
-
-            {recent.data.clips.map((clip) => (
-              <div
-                key={clip.clip_id}
-                className="flex flex-wrap items-center gap-4 p-5"
-              >
-
-                <div className="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-zinc-800">
-                  <Play className="h-4 w-4 text-zinc-400" />
-                </div>
-
-                <div className="min-w-[140px] flex-1">
-
-                  <p className="text-sm font-medium">
-                    {clip.title}
-                  </p>
-
-                  <p className="mt-1 text-xs text-zinc-500">
-                    {formatDuration(clip.duration_seconds)}
-                    {" · "}
-                    Score {clip.engagement_score}
-                  </p>
-
-                </div>
-
-                <span className="rounded-full border border-zinc-700 px-3 py-1 text-xs text-zinc-300">
-                  {formatStatus(clip.review_status)}
-                </span>
-
-              </div>
-            ))}
-
-          </div>
-        )}
-
-      </section>
-
-      <p className="text-center text-xs text-zinc-600">
-        Live workspace data · ClipFlow AI V1
-      </p>
-
+  const queries = [stats, videos, jobs, queue, ops];
+  const data = ops.isError ? undefined : ops.data;
+  const clips = queue.data?.clips ?? [];
+  const pending = queue.data?.total ?? data?.pending_reviews;
+  const failed = jobs.data?.jobs.filter(job => ["failed","interrupted"].includes(job.status)).length;
+  const counts = stats.data;
+  const issues = [
+    {count: data?.overdue_exports, title: "Past-due exports", detail: "Check delivery before retrying", icon: CalendarClock, href: "/schedule"},
+    {count: data?.permissions_to_verify, title: "Source permissions", detail: "Replace import confirmations", icon: ShieldAlert, href: "/sources#permissions"},
+    {count: failed, title: "Jobs to inspect", detail: "Check failures and interruptions", icon: ListRestart, href: "/processing"},
+    {count: data?.worker_issues?.length, title: "Worker check-ins", detail: "Inspect the last check-ins", icon: Activity, href: "#workers"},
+  ].filter(issue => !!issue.count);
+  return <div className="space-y-7">
+    <div className="flex items-center justify-between gap-3">
+      <h1 className="text-3xl font-semibold">Home</h1>
+      <button type="button" onClick={() => queries.forEach(q => void q.refetch())} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-400 hover:text-white">
+        <RefreshCw size={14} className={queries.some(q=>q.isFetching) ? "animate-spin" : ""}/> Refresh
+      </button>
     </div>
-  );
+    {queries.some(q => q.isError) && <p role="alert" className="text-sm text-amber-300">Some workspace data is unavailable. Refresh before acting on these counts.</p>}
+    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_310px]">
+      <section className="min-w-0">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-lg font-semibold">Ready for review
+            {pending != null && <span className="rounded-lg bg-indigo-400/15 px-2 py-0.5 text-sm text-indigo-200">{pending}</span>}
+          </h2>
+          <Link href="/reviews" className={action}>Open queue <ArrowRight size={16}/></Link>
+        </div>
+        {clips.length ? <div className="flex snap-x gap-3 overflow-x-auto pb-2 sm:grid sm:grid-cols-4">
+          {clips.map((clip, index) => <Link href={`/reviews?clip=${clip.clip_id}`} key={clip.clip_id} className="group min-w-0 shrink-0 basis-[43%] snap-start">
+            <div className="relative isolate aspect-[9/14] overflow-hidden rounded-xl border border-white/10 bg-zinc-900 transition group-hover:border-indigo-400">
+              {clip.preview_url && <video aria-hidden muted playsInline preload="metadata" src={getPreviewUrl(clip) + "#t=0.15"}
+                className="absolute inset-0 size-full object-cover motion-safe:transition-transform motion-safe:group-hover:scale-105"/>}
+              <div className="absolute inset-0 bg-linear-to-t from-black/90 via-transparent to-black/30"/>
+              <span className="absolute top-3 left-3 rounded-md bg-black/60 px-2 py-1 text-xs font-medium text-white">0{index+1}</span>
+              <div className="absolute inset-x-3 bottom-3 flex items-center justify-between gap-1 text-xs font-medium">
+                <span className="grid size-8 place-items-center rounded-full bg-white text-zinc-950 group-hover:bg-indigo-200"><Play size={14} fill="currentColor"/></span>
+                {formatDuration(clip.duration_seconds)}
+              </div>
+            </div>
+            <h3 className="mt-2.5 line-clamp-2 text-sm leading-5 font-medium text-zinc-200 group-hover:text-indigo-200">{clip.title}</h3>
+          </Link>)}
+        </div> : <div className={surface + " flex min-h-56 flex-col items-center justify-center gap-3 p-5 text-center"}>
+          <CircleCheck className="text-indigo-300"/>
+          <p>{queue.isError ? "Queue unavailable" : queue.isPending ? "Checking review queue…" : "Your review queue is clear"}</p>
+          <Link className={action} href="/sources">Browse sources <ArrowRight size={15}/></Link>
+        </div>}
+      </section>
+      <section className={surface + " px-5 py-4"}>
+        <h2 className="mb-2 font-semibold">Needs attention</h2>
+        {!issues.length && <p className="py-3 text-sm text-zinc-400">{!data ? "Waiting for status" : data.active_alerts.length ? "See alerts below" : "No outstanding issues"}</p>}
+        {issues.map(({count, title, detail, icon: Icon, href}) => <Link key={title} href={href} className="group flex items-center gap-3 border-t border-white/8 py-4 first-of-type:border-0">
+          <Icon size={18} className="shrink-0 text-amber-300"/>
+          <div className="flex-1"><p className="text-sm font-medium group-hover:text-indigo-200">{title} · {count}</p><p className="mt-1 text-xs text-zinc-400">{detail}</p></div>
+          <ChevronRight size={15} className="text-zinc-500"/>
+        </Link>)}
+        <Link href="/profiles" className={action + " border-t border-white/10 pt-4"}>All profiles <ArrowRight size={15}/></Link>
+      </section>
+    </div>
+    {data?.active_alerts.map(alert => <div role="alert" key={alert.id} className={surface + " flex flex-wrap items-center justify-between gap-3 p-4 text-sm"}>
+      <p>{formatStatus(alert.category)} · {alert.message}</p>
+      <button className={action} disabled={ack.isPending} onClick={() => ack.mutate(alert.id)}>Acknowledge</button>
+    </div>)}
+    {ack.isError && <p role="alert">Could not acknowledge alert.</p>}
+    <section className={surface + " grid grid-cols-2 divide-white/10 p-2 sm:grid-cols-4 sm:divide-x"}>
+      {[
+        ["Sources", videos.data?.count, "/sources"],
+        ["Clips", counts?.total_clips, "/clips"],
+        ["Approved", counts?.review_status.approved, "/clips"],
+        ["Planned exports", data?.planned_exports, "/schedule"],
+      ].map(([title, count, url]) => <Link key={title} href={String(url)} className="group p-3 sm:px-5">
+        <p className="text-xs font-medium text-zinc-400 group-hover:text-indigo-200">{title}</p>
+        <p className="mt-1 text-2xl font-semibold tabular-nums">{count ?? "—"}</p>
+      </Link>)}
+    </section>
+    <section id="workers" className="scroll-mt-24 space-y-3">
+      <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">Worker health</h2>
+        <Link className={action} href="/processing">Processing <ArrowRight size={16}/></Link></div>
+      <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        {data?.workers.map(worker => <div key={worker.worker_name} className={surface + " p-4 text-sm"}>
+          <p className="font-medium">{formatStatus(worker.worker_name)}</p>
+          <p className={"mt-2 text-xs " + (worker.status === "healthy" ? "text-emerald-300" : "text-amber-300")}>{formatStatus(worker.status)}</p>
+          <p className="mt-1 text-xs text-zinc-400">{worker.last_seen_at ? new Date(worker.last_seen_at).toLocaleString() : "No check-in yet"}</p>
+          {worker.last_error && <p className="text-xs text-red-300">{worker.last_error}</p>}
+        </div>)}
+      </div>
+      {!data && <p className="text-sm text-zinc-400">Worker status unavailable</p>}
+      <p className="text-xs text-zinc-400">Workers run separately from the API and serve all profiles. A stale check-in means current activity is unknown.</p>
+      <details className="space-y-2 text-xs text-zinc-400">
+        <summary className="text-indigo-300">How to check workers</summary>
+        <p>Check the existing processes and logs before restarting. Run this from backend/ to inspect two processing slots without claiming jobs.</p>
+        <code className="block break-words rounded-lg bg-white/5 p-3 text-zinc-200">.venv/bin/python -m app.workers.processing_worker --dry-run --concurrency 2</code>
+        <p>The supervisor runs Autopilot, delivery and lifecycle checks together. Leave execution flags off while investigating a missed check-in.</p>
+      </details>
+    </section>
+    {counts && <footer className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-zinc-400">
+      <Link href="/clips">Quality checks · {counts.quality_status.passed} passed · {counts.quality_status.passed_with_warnings} warnings · {counts.quality_status.failed} failed</Link>
+      <Link href="/settings">Clip storage · {formatBytes(counts.total_file_size_bytes)}</Link>
+    </footer>}
+  </div>;
 }

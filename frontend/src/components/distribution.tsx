@@ -3,6 +3,7 @@ import { profileUrl } from "@/lib/profile-store";
 import Link from "next/link";
 import { appConfig } from "@/config/app";
 import { useState } from "react";
+import { useOperations } from "@/hooks/use-dashboard";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api/client";
 import { formatStatus } from "@/utils/format";
@@ -101,6 +102,7 @@ const platforms = ["TikTok", "Instagram Reels", "Facebook Reels", "YouTube Short
 const profileLabel = (a: Profile) => a.platform + " · @" + a.handle;
 
 export function Distribution({ accounts = false }: { accounts?: boolean }) {
+  const ops = useOperations();
   const [edit, setEdit] = useState<Plan | null>(null);
   const [selectedDestId, setSelectedDestId] = useState<string>("");
   const client = useQueryClient();
@@ -128,7 +130,7 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
   const approvedClipsQuery = useQuery({
     queryKey: ["approved-clips-for-handoff"],
     queryFn: () =>
-      apiRequest<{ clips: { clip_id: string; title: string; quality_status: string; duration_seconds: number }[] }>(
+      apiRequest<{ clips: { clip_id: string; video_id: string; title: string; quality_status: string; duration_seconds: number }[] }>(
         "/clips?review_status=approved&page_size=20"
       ),
     enabled: !accounts,
@@ -141,6 +143,8 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
         body: JSON.stringify({ reason: "Owner direct handoff from Schedule" }),
       }),
     onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: ["ops-health"] }),
+      client.invalidateQueries({ queryKey: ["profiles"] }),
       client.invalidateQueries({ queryKey: ["distribution"] }),
       client.invalidateQueries({ queryKey: ["approved-clips-for-handoff"] }),
       client.invalidateQueries({ queryKey: ["operator"] }),
@@ -152,6 +156,8 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
       apiRequest("/distribution/" + path, { method, ...(body ? { body: JSON.stringify(body) } : {}) }),
     onSuccess: () => setEdit(null),
     onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: ["ops-health"] }),
+      client.invalidateQueries({ queryKey: ["profiles"] }),
       client.invalidateQueries({ queryKey: ["distribution"] }),
       client.invalidateQueries({ queryKey: ["metrics"] }),
     ]),
@@ -173,14 +179,14 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
     <p className="rounded-lg border border-amber-700/40 bg-amber-900/10 p-4 text-sm text-amber-200">
       {creds?.live_publishing_enabled
         ? "Live publishing flag is ON. Connected accounts require explicit operator confirmation and full revalidation before dispatch."
-        : "Manual export and local preflight active. Set CLIPFLOW_LIVE_PUBLISHING_ENABLED=1 and connect an account to authorize guarded remote posting."}
+        : "Manual export only. Live publishing is disabled."}
     </p>
-    <p className="text-sm text-zinc-400">TikTok Direct Post excludes private team upload tools. Check branding and permissions before sharing manually.</p>
+    {!accounts && !!ops.data?.overdue_exports && <Link href="#plans" className="block text-sm text-amber-300">Check past-due exports ({ops.data.overdue_exports}) before retrying →</Link>}
     {write.error && <p role="alert" className="text-red-300">{write.error.message}</p>}
     {accounts ? <>
       {creds && (
-        <section className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-5">
-          <h2 className="font-semibold">Server credential & live readiness</h2>
+        <details className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-4 text-sm">
+          <summary>Server setup and integrations</summary>
           <p className="text-xs text-zinc-400">Checks presence of server environment variables only. Secrets are never sent to the browser or stored in SQLite.</p>
           <div className="grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
             {[
@@ -206,9 +212,11 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
           <p className="text-xs text-zinc-400">
             Active defaults · Transcription: <span className="text-zinc-200">{creds.transcription_provider ?? "local"}</span> · Framing: <span className="text-zinc-200">{creds.framing_mode ?? "pad"}</span>
           </p>
-        </section>
+        </details>
       )}
 
+      <details open={!data.destinations.length} className="space-y-3">
+      <summary className="text-sm text-indigo-300">Add destination</summary>
       <form className="grid gap-4 rounded-xl border border-zinc-800 bg-zinc-900 p-5 text-sm sm:grid-cols-2" onSubmit={e => {
         e.preventDefault();
         const values = new FormData(e.currentTarget);
@@ -226,8 +234,9 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
         <label>Destination time zone<input className={field} required name="timezone_name" defaultValue={Intl.DateTimeFormat().resolvedOptions().timeZone} /></label>
         <label>Daily limit<input className={field} required name="daily_limit" type="number" min={1} max={1000} /></label>
         <label>Minimum spacing in minutes<input className={field} required name="spacing_minutes" type="number" min={1} max={1440} /></label>
-        <button className={button + " self-end"} disabled={write.isPending}>Save local profile</button>
+        <button className={button + " self-end"} disabled={write.isPending}>Save destination</button>
       </form>
+      </details>
 
       {data.destinations.map(a => <article key={a.id} className="space-y-3 rounded-xl border border-zinc-800 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -285,8 +294,8 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
       </article>)}
 
       {capsQuery.data && (
-        <section className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-5">
-          <h2 className="font-semibold">V1 provider capability & release-gate matrix</h2>
+        <details className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900 p-4 text-sm">
+          <summary>Platform requirements and limits</summary>
           <div className="grid gap-3 md:grid-cols-2">
             {capsQuery.data.platforms.map(cap => (
               <article key={cap.platform} className="space-y-1.5 rounded-lg border border-zinc-800 bg-zinc-950 p-4 text-xs">
@@ -304,7 +313,7 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
               </article>
             ))}
           </div>
-        </section>
+        </details>
       )}
 
       <Link href="/schedule" className="block text-indigo-300">Open schedule →</Link>
@@ -316,9 +325,9 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
         return (
           <section className="space-y-3 rounded-xl border border-indigo-500/30 bg-zinc-900 p-5 text-sm">
             <div>
-              <h2 className="font-semibold">Approved clips ready for Owner Direct Handoff</h2>
+              <h2 className="font-semibold">Approved clips awaiting checks</h2>
               <p className="mt-1 text-xs text-zinc-400">
-                Requires passing QC, intact rendered media, and confirmed source rights. Unattended Autopilot keeps its strict 8-dimension policy.
+                Scheduling requires a human decision, a valid render, technical checks and documented rights.
               </p>
             </div>
             {ownerHandoff.error && <p role="alert" className="text-xs text-red-300">{ownerHandoff.error.message}</p>}
@@ -331,6 +340,8 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
                       {clip.duration_seconds.toFixed(1)}s · QC {formatStatus(clip.quality_status)}
                     </p>
                   </div>
+                  {ops.data?.legacy_permission_video_ids?.includes(clip.video_id) ?
+                    <Link className="text-amber-300" href="/sources#permissions">Verify source permission →</Link> :
                   <button
                     type="button"
                     disabled={ownerHandoff.isPending}
@@ -339,8 +350,8 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
                   >
                     {ownerHandoff.isPending && ownerHandoff.variables === clip.clip_id
                       ? "Handing off…"
-                      : "Send to Schedule (Owner Handoff)"}
-                  </button>
+                      : "Check and send to schedule"}
+                  </button>}
                 </div>
               ))}
             </div>
@@ -400,6 +411,7 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
         </section>
       )}
 
+      <h2 id="plans" className="scroll-mt-24 text-lg font-semibold">Export plans ({data.plans.length})</h2>
       {data.plans.map(p => {
         const account = data.destinations.find(a => a.id === p.destination_id);
         const handoff = data.handoffs.find(h => h.id === p.handoff_id);
@@ -417,6 +429,8 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
             )}
           </div>
           <p className="text-sm text-zinc-300">{profileLabel(account)} · {formatStatus(p.status)} · {new Date(p.planned_at).toLocaleString(undefined, { timeZone: account.timezone })} {account.timezone}</p>
+          {p.status === "planned" && !isVerified && Date.parse(p.planned_at) <= query.dataUpdatedAt &&
+            <p className="text-sm text-amber-300">Past due · No verified receipt. Check the destination before retrying.</p>}
           {["Instagram Reels", "Facebook Reels"].includes(account.platform) && p.status === "planned" &&
             <ReelsPreview key={p.updated_at} plan={p} />}
           {account.platform === "YouTube Shorts" && p.status === "planned" &&

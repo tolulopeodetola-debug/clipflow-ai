@@ -224,7 +224,6 @@ function AutoSourcingPanel() {
                 max_videos_per_run: Number(fd.get("max_videos_per_run") || 2),
                 auto_approve_youtube_download: fd.has("auto_approve_youtube_download"),
                 auto_queue_clipping: fd.has("auto_queue_clipping"),
-                auto_record_rights: fd.has("auto_record_rights"),
               });
             }}
           >
@@ -265,10 +264,7 @@ function AutoSourcingPanel() {
                 <input type="checkbox" name="auto_queue_clipping" defaultChecked={cfg.auto_queue_clipping} />
                 Auto-queue retrieved videos for clipping
               </label>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" name="auto_record_rights" defaultChecked={cfg.auto_record_rights} />
-                Auto-record pre-cleared creator rights
-              </label>
+              <p className="text-xs text-zinc-400">Record publishing rights separately for each source.</p>
             </div>
             <div>
               <button

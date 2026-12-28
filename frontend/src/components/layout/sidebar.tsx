@@ -1,144 +1,48 @@
 "use client";
 
 import Link from "next/link";
-
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Scissors } from "lucide-react";
+import { Activity, Scissors } from "lucide-react";
+import { navigation, sectionFor, utilities } from "@/config/navigation";
+import { useOperations } from "@/hooks/use-dashboard";
 
-import { navigation } from "@/config/navigation";
-import { apiRequest } from "@/lib/api/client";
-import { getActiveProfileSlug, PROFILE_CHANGE_EVENT } from "@/lib/profile-store";
+export function SectionTabs() {
+  const path = usePathname();
+  const section = sectionFor(path);
+  if (!section?.tabs) return null;
+  return <nav aria-label={section.title} className="mb-6 flex flex-wrap gap-x-5 border-b border-white/10 text-sm font-medium">
+    {section.tabs.map(([name, url]) => <Link key={url} href={url} aria-current={path === url ? "page" : undefined}
+      className={`border-b-2 pb-3 pt-1 ${path === url ? "border-indigo-400 text-indigo-200" : "border-transparent text-zinc-400 hover:text-white"}`}>{name}</Link>)}
+  </nav>;
+}
 
-export function Sidebar({
-  onNavigate,
-}: {
-  onNavigate?: () => void;
-}) {
-  const pathname = usePathname();
-  const [activeSlug, setActiveSlug] = useState<string>(() => getActiveProfileSlug());
-
-  useEffect(() => {
-    const onChange = () => setActiveSlug(getActiveProfileSlug());
-    window.addEventListener(PROFILE_CHANGE_EVENT, onChange);
-    return () => window.removeEventListener(PROFILE_CHANGE_EVENT, onChange);
-  }, []);
-
-  const profilesQuery = useQuery({
-    queryKey: ["profiles"],
-    queryFn: ({ signal }) =>
-      apiRequest<{
-        profiles: { slug: string; name: string; category: string; niche: string }[];
-      }>("/profiles", { signal }),
-    refetchInterval: 60000,
-    retry: false,
-  });
-  const active = profilesQuery.data?.profiles.find((p) => p.slug === activeSlug);
-
-  return (
-    <aside className="flex h-full w-64 flex-col border-r border-zinc-800 bg-zinc-950">
-
-      <div className="flex h-20 items-center gap-3 px-6">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600">
-          <Scissors className="h-5 w-5 text-white" />
-        </div>
-
-        <div>
-          <div className="font-bold text-white">
-            ClipFlow AI
-          </div>
-          <div className="text-xs text-zinc-500">
-            Creator workspace
-          </div>
-        </div>
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-3 py-4">
-        {navigation.map((group) => (
-          <div key={group.label} className="mb-7">
-
-            <p className="mb-3 px-3 text-[10px] font-semibold uppercase tracking-widest text-zinc-500">
-              {group.label}
-            </p>
-
-            <nav className="space-y-1">
-              {group.items.map((item) => {
-                const Icon = item.icon;
-
-                const active =
-                  pathname === item.href ||
-                  (
-                    item.href !== "/" &&
-                    pathname.startsWith(
-                      `${item.href}/`
-                    )
-                  );
-
-                const content = (
-                  <>
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span className="flex-1">
-                      {item.title}
-                    </span>
-
-                    {!item.available && (
-                      <span className="text-[9px] text-zinc-600">
-                        Soon
-                      </span>
-                    )}
-                  </>
-                );
-
-                const classes =
-                  "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm";
-
-                if (!item.available) {
-                  return (
-                    <div
-                      key={item.href}
-                      aria-disabled="true"
-                      className={`${classes} cursor-not-allowed text-zinc-500`}
-                    >
-                      {content}
-                    </div>
-                  );
-                }
-
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={onNavigate}
-                    className={`${classes} ${
-                      active
-                        ? "bg-indigo-500/15 text-indigo-300"
-                        : "text-zinc-400 hover:bg-zinc-900 hover:text-white"
-                    }`}
-                  >
-                    {content}
-                  </Link>
-                );
-              })}
-            </nav>
-          </div>
-        ))}
-      </div>
-
-      <div className="border-t border-zinc-800 p-4">
-        <Link
-          href="/profiles"
-          onClick={onNavigate}
-          className="block rounded-lg bg-zinc-900 p-3 hover:bg-zinc-800/80"
-        >
-          <p className="truncate text-sm font-medium text-zinc-200">
-            {active?.name ?? (activeSlug === "default" ? "Default Workspace" : activeSlug)}
-          </p>
-          <p className="mt-1 truncate text-xs text-zinc-500">
-            {active ? `${active.category} · ${active.niche}` : "Multi-profile V2"}
-          </p>
-        </Link>
-      </div>
-    </aside>
-  );
+export function Sidebar({onNavigate}: {onNavigate?: () => void}) {
+  const path = usePathname();
+  const ops = useOperations();
+  const data = ops.isError ? undefined : ops.data;
+  const issues = data?.worker_issues?.length;
+  const active = sectionFor(path)?.href ?? path;
+  function item({title, href, icon: Icon}: typeof utilities[number]) {
+    return <Link key={href} href={href} onClick={onNavigate} aria-current={active === href ? "page" : undefined}
+      className={`flex items-center gap-3.5 rounded-xl px-3.5 py-3 text-sm font-medium transition-colors ${active === href ? "bg-indigo-400/15 text-indigo-200" : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"}`}>
+      <Icon size={18} strokeWidth={1.8}/><span className="flex-1">{title}</span>
+      {href === "/reviews" && !!data?.pending_reviews && <span className="rounded-md bg-indigo-400/15 px-2 py-0.5 text-xs text-indigo-200">{data.pending_reviews}</span>}
+    </Link>;
+  }
+  return <aside className="flex h-full w-64 flex-col overflow-y-auto border-r border-white/8 bg-[#101015] px-4 py-6">
+    <Link href="/" onClick={onNavigate} className="mb-10 flex items-center gap-3 px-3 text-xl font-bold tracking-tight">
+      <span className="grid size-9 place-items-center rounded-xl bg-indigo-500 text-white"><Scissors size={20}/></span>
+      <span>ClipFlow <span className="text-indigo-300">AI</span></span>
+    </Link>
+    <nav aria-label="Workspace" className="space-y-1">{navigation.map(item)}</nav>
+    <div className="mt-auto pt-10">
+      <nav aria-label="Tools" className="space-y-1 border-t border-white/10 py-3">{utilities.map(item)}</nav>
+      <Link href="/#workers" onClick={onNavigate} className="flex items-center gap-3 rounded-xl bg-white/[.04] p-3 text-xs hover:bg-white/10">
+        <Activity size={18} className={issues === 0 ? "text-emerald-400" : "text-amber-300"}/>
+        <span><strong className="block font-medium">Worker health</strong>
+          <span className="mt-1 block text-zinc-400">{issues == null ? "Awaiting status" : issues ? `${issues} need attention` : "All reporting"}</span>
+        </span>
+      </Link>
+    </div>
+  </aside>;
 }

@@ -1,0 +1,59 @@
+// Optional local Chrome check. Requires two playable pending clips and playwright-core.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+const { chromium } = createRequire(import.meta.url)("playwright-core");
+
+async function checkWorkspace() {
+  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  const root = "http://127.0.0.1:3000/";
+  const paths = ["", "profiles", "sources", "processing", "clips", "reviews", "panel",
+    "discovery", "schedule", "autopilot", "accounts", "analytics", "settings"];
+  try {
+    const page = await browser.newPage({ serviceWorkers: "block" });
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.name));
+    page.on("response", response => {
+      if (response.status() >= 400) errors.push(response.status());
+    });
+    await page.route("**/*", route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (!["127.0.0.1", "localhost"].includes(url.hostname)) return route.abort();
+      if (request.method() === "POST" && url.pathname === "/api/v1/operations/activity") {
+        return route.fulfill({ json: {} });
+      }
+      if (!["GET", "HEAD", "OPTIONS"].includes(request.method())) return route.abort();
+      return route.continue();
+    });
+
+    for (const width of [1390, 375]) {
+      await page.setViewportSize({ width, height: 850 });
+      for (const path of paths) {
+        await page.goto(root + path, { waitUntil: "domcontentloaded" });
+        await page.locator("main h1").first().waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, path);
+        if (!path) {
+          assert.equal(await page.locator('nav[aria-label="Workspace"] a:visible').count(), width === 375 ? 0 : 6);
+          await page.locator("main a:has(video)").nth(1).click();
+          await page.waitForURL("**/reviews?clip=*");
+          const id = new URL(page.url()).searchParams.get("clip");
+          await page.waitForFunction(id => {
+            const video = document.querySelector("video[controls]");
+            return video?.src.includes(id) && video.readyState >= 2;
+          }, id);
+          await page.getByText("Next clip", {exact: true}).click();
+          await page.waitForFunction(id => {
+            const video = document.querySelector("video[controls]");
+            return video && !video.src.includes(id) && video.readyState >= 2;
+          }, id);
+        }
+      }
+      console.log("Checked", paths.length, "routes and review navigation at", width, "px");
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+checkWorkspace().catch(error => { console.error(error); process.exitCode = 1; });

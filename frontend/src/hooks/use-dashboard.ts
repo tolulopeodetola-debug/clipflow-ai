@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/api/client";
 import { api } from "@/lib/api";
 
 export function useBackendHealth() {
@@ -47,5 +48,27 @@ export function useRecentClips() {
         signal
       ),
     refetchInterval: 15000,
+  });
+}
+
+type Operations = {
+  status: string;
+  autopilot_enabled: boolean;
+  pending_reviews: number;
+  planned_exports: number;
+  overdue_exports: number;
+  permissions_to_verify: number;
+  legacy_permission_video_ids: string[];
+  worker_issues: string[];
+  workers: {worker_name: string; status: string; last_seen_at: string | null; last_error: string | null}[];
+  active_alerts: {id: string; severity: string; category: string; message: string}[];
+};
+
+export function useOperations() {
+  return useQuery({
+    queryKey: ["ops-health"],
+    queryFn: ({ signal }) => apiRequest<Operations>("/operations/health", { signal }),
+    refetchInterval: 15000,
+    retry: false,
   });
 }

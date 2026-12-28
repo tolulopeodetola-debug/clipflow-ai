@@ -2,7 +2,7 @@
 
 import {
   Menu,
-  CircleUserRound,
+  Plus,
   Layers,
 } from "lucide-react";
 
@@ -22,10 +22,10 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 
-import { Sidebar } from "./sidebar";
+import { Sidebar, SectionTabs } from "./sidebar";
 
 import {
-  useBackendHealth,
+  useBackendHealth, useOperations,
 } from "@/hooks/use-dashboard";
 
 export function AppShell({
@@ -90,19 +90,7 @@ export function AppShell({
   }, []);
 
   const health = useBackendHealth();
-  const opsHealth = useQuery({
-    queryKey: ["ops-health"],
-    queryFn: ({ signal }) =>
-      apiRequest<{
-        autopilot_enabled: boolean;
-        autopilot_configured: boolean;
-        schema_revision: string | null;
-        pending_reviews: number;
-        active_alert_count?: number;
-      }>("/operations/health", { signal }),
-    refetchInterval: 30000,
-    retry: false,
-  });
+  const opsHealth = useOperations();
 
   const connected =
     !health.isError &&
@@ -115,7 +103,7 @@ export function AppShell({
       : "API unavailable";
 
   return (
-    <div className="min-h-screen bg-[#101014] text-zinc-100">
+    <div className="min-h-screen bg-[#0b0b10] text-zinc-100">
 
       <div className="fixed inset-y-0 left-0 z-40 hidden lg:block">
         <Sidebar />
@@ -141,7 +129,7 @@ export function AppShell({
 
       <div className="lg:pl-64">
 
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-zinc-800 bg-[#101014]/95 px-3 backdrop-blur sm:px-5">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-zinc-800 bg-[#0b0b10]/95 px-3 backdrop-blur sm:px-5">
 
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
@@ -173,63 +161,22 @@ export function AppShell({
                   </option>
                 ))}
               </select>
-              <Link
-                href="/profiles"
-                className="hidden shrink-0 rounded-lg border border-zinc-800 px-2.5 py-1.5 text-xs text-indigo-300 hover:bg-zinc-900 md:inline-block"
-              >
-                Manage profiles
-              </Link>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-4">
-
-            {opsHealth.data && (
-              <Link
-                href="/autopilot"
-                className="hidden items-center gap-2 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-800 sm:flex"
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    opsHealth.data.autopilot_enabled ? "bg-indigo-400" : "bg-amber-400"
-                  }`}
-                />
-                <span>
-                  {opsHealth.data.autopilot_enabled ? "Autopilot active" : "Autopilot paused"}
-                </span>
-                {opsHealth.data.schema_revision && (
-                  <span className="hidden text-zinc-500 xl:inline">· db {opsHealth.data.schema_revision}</span>
-                )}
-                {(opsHealth.data.active_alert_count ?? 0) > 0 && (
-                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
-                    {opsHealth.data.active_alert_count} alert(s)
-                  </span>
-                )}
-              </Link>
-            )}
-
-            <div className="flex items-center gap-2 text-xs">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  connected
-                    ? "bg-emerald-400"
-                    : health.isPending
-                      ? "bg-amber-400"
-                      : "bg-red-400"
-                }`}
-              />
-
-              <span className="sr-only sm:not-sr-only sm:text-zinc-400">
-                {status}
-              </span>
-            </div>
-
-            <CircleUserRound className="hidden h-6 w-6 text-zinc-500 xl:block" />
-
+          <div className="flex shrink-0 items-center gap-4 text-xs">
+            <span className="hidden text-zinc-400 md:inline">{status}</span>
+            <Link href="/autopilot" className="hidden rounded-lg border border-white/10 px-3 py-2 text-zinc-300 hover:bg-white/5 sm:block">
+              {opsHealth.isError || !opsHealth.data ? "Policy unavailable" : opsHealth.data.autopilot_enabled ? "Policy enabled" : "Autopilot paused"}
+            </Link>
+            <Link href="/sources" className="flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-2 font-semibold text-white hover:bg-indigo-600">
+              <Plus size={16}/> Add source
+            </Link>
           </div>
         </header>
 
-        <main key={activeSlug} className="mx-auto max-w-[1600px] p-5 md:p-8">
+        <main key={activeSlug} className="mx-auto max-w-[1480px] p-4 sm:p-6 xl:p-9">
+          <SectionTabs />
           {profilesQuery.data && !activeProfile ? (
             <p role="alert">This profile is unavailable. Select another profile to continue.</p>
           ) : children}

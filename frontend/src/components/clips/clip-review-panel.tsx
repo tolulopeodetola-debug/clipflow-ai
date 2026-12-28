@@ -134,6 +134,8 @@ export function ClipReviewPanel({
       }
 
       await Promise.all([
+        queryClient.invalidateQueries({queryKey: ["ops-health"]}),
+        queryClient.invalidateQueries({queryKey: ["profiles"]}),
         queryClient.invalidateQueries({
           queryKey: ["clip-reviews", clip.clip_id],
         }),
@@ -205,7 +207,7 @@ export function ClipReviewPanel({
       {currentStatus === "pending_review" && (
         <p className="text-xs leading-relaxed text-zinc-500">
           Review the video, metadata and quality report
-          before approving it for publishing.
+          before approval. Scheduling is a separate step.
         </p>
       )}
 

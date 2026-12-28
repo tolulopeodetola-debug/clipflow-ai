@@ -1,111 +1,24 @@
-import {
-  LayoutDashboard,
-  Layers,
-  FolderOpen,
-  ListVideo,
-  Clapperboard,
-  ListChecks,
-  Gavel,
-  TrendingUp,
-  CalendarDays,
-  Zap,
-  Users,
-  ChartNoAxesCombined,
-  Settings,
-} from "lucide-react";
+import { House, Layers, Clapperboard, ListChecks, CalendarDays, Zap, Settings, ChartNoAxesCombined } from "lucide-react";
 
 export const navigation = [
-  {
-    label: "Workspace",
-    items: [
-      {
-        title: "Profiles",
-        href: "/profiles",
-        icon: Layers,
-        available: true,
-      },
-      {
-        title: "Overview",
-        href: "/",
-        icon: LayoutDashboard,
-        available: true,
-      },
-      {
-        title: "Sources",
-        href: "/sources",
-        icon: FolderOpen,
-        available: true,
-      },
-      {
-        title: "Processing",
-        href: "/processing",
-        icon: ListVideo,
-        available: true,
-      },
-      {
-        title: "Clip library",
-        href: "/clips",
-        icon: Clapperboard,
-        available: true,
-      },
-      {
-        title: "Review queue",
-        href: "/reviews",
-        icon: ListChecks,
-        available: true,
-      },
-      {
-        title: "Test crowd",
-        href: "/panel",
-        icon: Gavel,
-        available: true,
-      },
-    ],
-  },
-  {
-    label: "Automation",
-    items: [
-      {
-        title: "Discovery",
-        href: "/discovery",
-        icon: TrendingUp,
-        available: true,
-      },
-      {
-        title: "Schedule",
-        href: "/schedule",
-        icon: CalendarDays,
-        available: true,
-      },
-      {
-        title: "Autopilot",
-        href: "/autopilot",
-        icon: Zap,
-        available: true,
-      },
-      {
-        title: "Accounts",
-        href: "/accounts",
-        icon: Users,
-        available: true,
-      },
-      {
-        title: "Analytics",
-        href: "/analytics",
-        icon: ChartNoAxesCombined,
-        available: true,
-      },
-    ],
-  },
-  {
-    label: "Administration",
-    items: [
-      {
-        title: "Settings",
-        href: "/settings",
-        icon: Settings,
-        available: true,
-      },
-    ],
-  },
+  { title: "Home", href: "/", icon: House },
+  { title: "Profiles", href: "/profiles", icon: Layers },
+  { title: "Content", href: "/sources", icon: Clapperboard, tabs: [
+    ["Sources", "/sources"], ["Discovery", "/discovery"], ["Processing", "/processing"], ["Clip library", "/clips"],
+  ] },
+  { title: "Review", href: "/reviews", icon: ListChecks, tabs: [
+    ["Review queue", "/reviews"], ["Test crowd", "/panel"],
+  ] },
+  { title: "Publishing", href: "/schedule", icon: CalendarDays, tabs: [
+    ["Schedule", "/schedule"], ["Accounts", "/accounts"],
+  ] },
+  { title: "Analytics", href: "/analytics", icon: ChartNoAxesCombined },
 ];
+export const utilities = [
+  { title: "Autopilot", href: "/autopilot", icon: Zap },
+  { title: "Settings", href: "/settings", icon: Settings },
+];
+
+export function sectionFor(path: string) {
+  return navigation.find(section => section.href === path || section.tabs?.some(([, url]) => url === path));
+}

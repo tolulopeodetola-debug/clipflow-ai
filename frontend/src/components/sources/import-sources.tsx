@@ -71,7 +71,6 @@ export function ImportSources() {
   const [links, setLinks] = useState("");
   const [authorized, setAuthorized] = useState(false);
   const [youtubeApproved, setYoutubeApproved] = useState(false);
-  const [autoRights, setAutoRights] = useState(false);
   const [queue, setQueue] = useState(true);
   const submit = useMutation({
     retry: false,
@@ -89,7 +88,6 @@ export function ImportSources() {
         form.delete("media");
         form.set("queue", String(queue));
         form.set("youtube_approved", String(youtubeApproved));
-        form.set("auto_rights", String(autoRights));
         await acquire(form, result => setRows(prev => [...prev, result]));
       } else {
         const body = excel ? form : JSON.stringify({links: parsed, creator: form.get("creator"), niche: form.get("niche")});
@@ -100,7 +98,6 @@ export function ImportSources() {
     onSettled: async () => {
       setAuthorized(false);
       setYoutubeApproved(false);
-      setAutoRights(false);
       await Promise.all(["registry","videos","jobs","inventory","refill","auto-sourcing"].map(key => cache.invalidateQueries({queryKey:[key]})));
     },
   });
@@ -118,7 +115,7 @@ export function ImportSources() {
     <div className="flex gap-2">{["Paste links","Excel (.xlsx)"].map((label, index) =>
       <button key={label} type="button" disabled={submit.isPending} aria-pressed={excel === !!index}
         className={excel === !!index ? button : "rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800"}
-        onClick={() => {setExcel(!!index); setRows([]); setAuthorized(false); setYoutubeApproved(false); setAutoRights(false); submit.reset();}}>{label}</button>)}</div>
+        onClick={() => {setExcel(!!index); setRows([]); setAuthorized(false); setYoutubeApproved(false); submit.reset();}}>{label}</button>)}</div>
     <form onSubmit={e => {
       e.preventDefault();
       const form = new FormData(e.currentTarget);
@@ -153,7 +150,6 @@ export function ImportSources() {
         {authorized && <>
           <label className="flex items-start gap-2"><input className="mt-1" type="checkbox" checked={youtubeApproved} onChange={e=>setYoutubeApproved(e.target.checked)}/> <span>Retrieve YouTube links directly (I confirm rights/owner permission for these YouTube videos).</span></label>
           <label className="flex items-start gap-2"><input className="mt-1" type="checkbox" checked={queue} onChange={e=>setQueue(e.target.checked)}/> <span>Queue new imports for local clipping (up to 5 clips each).</span></label>
-          <label className="flex items-start gap-2"><input className="mt-1" type="checkbox" checked={autoRights} onChange={e=>setAutoRights(e.target.checked)}/> <span>Record creator permission rights on imported videos (unlocks Autopilot &amp; Publishing).</span></label>
         </>}
         <button className={button}>{submit.isPending ? "Retrieving & importing…" : !authorized ? "Register references only" : queue ? "Retrieve videos & queue clips" : "Retrieve videos"}</button>
         <p className="text-xs text-zinc-400">Keep this tab open during download. Publishing still requires review/nomination and scheduling.</p>
@@ -172,8 +168,7 @@ export function ImportSources() {
 export function SavedYouTubeImport({videoId}: {videoId: string}) {
   const cache = useQueryClient();
   const [queue, setQueue] = useState(true);
-  const [youtubeApproved, setYoutubeApproved] = useState(true);
-  const [autoRights, setAutoRights] = useState(true);
+  const [youtubeApproved, setYoutubeApproved] = useState(false);
   const retry = useMutation({
     retry: false,
     mutationFn: async () => {
@@ -181,26 +176,27 @@ export function SavedYouTubeImport({videoId}: {videoId: string}) {
       form.set("links", "https://www.youtube.com/watch?v=" + videoId);
       form.set("queue", String(queue));
       form.set("youtube_approved", String(youtubeApproved));
-      form.set("auto_rights", String(autoRights));
       let detail = "";
       await acquire(form, row => { detail = `${formatStatus(row.status)}${row.detail ? " · " + row.detail : ""}`; });
       return detail;
     },
-    onSettled: () => Promise.all(["registry","videos","jobs","inventory","refill","auto-sourcing"].map(key =>
-      cache.invalidateQueries({queryKey:[key]}))),
+    onSettled: () => {
+      setYoutubeApproved(false);
+      return Promise.all(["registry","videos","jobs","inventory","refill","auto-sourcing"].map(key =>
+        cache.invalidateQueries({queryKey:[key]})));
+    },
   });
   return <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
     <p className="text-xs text-zinc-300">Retrieve YouTube video <strong>{videoId}</strong> directly or match <strong>{videoId}.mp4</strong> in Movies/ClipFlow Originals.</p>
     <div className="flex flex-wrap items-center gap-3 text-xs">
       <button type="button" className={button} disabled={retry.isPending} onClick={() => {
-        if (window.confirm("Confirm permission to retrieve this YouTube video and queue local processing.")) retry.mutate();
+        if (window.confirm("Confirm permission to retrieve this video for the selected local actions. Publishing requires separate evidence.")) retry.mutate();
       }}>{retry.isPending ? "Retrieving…" : "Retrieve video"}</button>
       <label className="flex items-center gap-1"><input type="checkbox" checked={youtubeApproved} disabled={retry.isPending}
         onChange={event => setYoutubeApproved(event.target.checked)}/> Direct YouTube download</label>
       <label className="flex items-center gap-1"><input type="checkbox" checked={queue} disabled={retry.isPending}
         onChange={event => setQueue(event.target.checked)}/> Queue clipping</label>
-      <label className="flex items-center gap-1"><input type="checkbox" checked={autoRights} disabled={retry.isPending}
-        onChange={event => setAutoRights(event.target.checked)}/> Record rights</label>
+      <span className="text-zinc-400">Record publishing permissions separately in Source rights.</span>
     </div>
     {retry.error && <p role="alert" className="text-xs text-red-300">{retry.error.message}</p>}
     {retry.data && <p role="status" className="text-xs text-emerald-300">{retry.data}</p>}

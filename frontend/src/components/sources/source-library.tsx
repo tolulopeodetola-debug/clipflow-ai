@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 
 import {
-  useVideos,
+  useVideos, useOperations,
   useJobs,
 } from "@/hooks/use-dashboard";
 
@@ -48,6 +48,7 @@ import type {
 
 export function SourceLibrary() {
   const videos = useVideos();
+  const ops = useOperations();
   const jobs = useJobs();
 
   const [search, setSearch] = useState("");
@@ -96,9 +97,7 @@ export function SourceLibrary() {
 
       </div>
 
-      <Registry />
-
-      <section className="rounded-xl border border-zinc-800 bg-zinc-900">
+      <section id="permissions" className="scroll-mt-24 rounded-xl border border-zinc-800 bg-zinc-900">
 
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 p-5">
 
@@ -227,7 +226,7 @@ export function SourceLibrary() {
                 </button>
                 <Similarity id={video.video_id} />
                 <Observations id={video.video_id} />
-                <RightsEditor id={video.video_id} />
+                <RightsEditor id={video.video_id} legacy={ops.data?.legacy_permission_video_ids?.includes(video.video_id)} />
 
               </div>
             );
@@ -236,6 +235,8 @@ export function SourceLibrary() {
         </div>
 
       </section>
+
+      <details className="space-y-4 text-sm"><summary>Source registry and retrieval history</summary><Registry /></details>
 
       {selected && (
         <ProcessDialog

@@ -6,7 +6,7 @@ import { formatStatus } from "@/utils/format";
 
 type Rights = { evidence_id: string | null; basis: string | null; content_rights_confirmed: boolean; blockers: string[] };
 const field = "rounded-md border border-zinc-700 bg-zinc-950 p-2 text-sm";
-export function RightsEditor({id}: {id: string}) {
+export function RightsEditor({id, legacy}: {id: string; legacy?: boolean}) {
   const [open, setOpen] = useState(false);
   const client = useQueryClient();
   const url = "/operator/videos/" + id + "/rights";
@@ -15,13 +15,13 @@ export function RightsEditor({id}: {id: string}) {
     mutationFn:(body:object) => apiRequest<Rights>(url, {method:"POST", body:JSON.stringify(body)}),
     onSuccess:data => {
       client.setQueryData(["rights", id], data);
-      void client.invalidateQueries({queryKey:["operator"]});
+      for (const key of ["operator", "ops-health", "profiles"]) void client.invalidateQueries({queryKey:[key]});
     },
     onError:() => void query.refetch(),
   });
   const rights = query.data;
   return <details className="w-full text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary className="cursor-pointer text-indigo-300">Source rights</summary>
+    <summary className="cursor-pointer text-indigo-300">Source rights{legacy && <span className="ml-2 text-amber-300">Evidence required</span>}</summary>
     {open && (query.isError ? <p role="alert">{query.error.message}</p> : !rights ? <p>Checking…</p> :
       <div className="mt-3 space-y-3">
         <p role="status">{rights.content_rights_confirmed ? "Current rights confirmed" : rights.blockers.map(formatStatus).join(" · ")} {rights.basis && " · " + formatStatus(rights.basis)}</p>

@@ -65,7 +65,12 @@ type ContentProfile = {
     destinations_count: number;
     connected_accounts_count: number;
     planned_exports_count: number;
-    verified_views: number;
+    verified_views: number | null;
+    next_export_at: string | null;
+    last_verified_at: string | null;
+    permissions_to_verify: number;
+    overdue_exports: number;
+    pending_reviews: number;
     auto_sourcing_enabled: boolean;
     auto_sourcing_inactivity_days: number;
     accounts: ProfileAccount[];
@@ -156,7 +161,7 @@ export default function ProfilesPage() {
       }),
     onSuccess: () => {
       setEditing(null);
-      void client.invalidateQueries({ queryKey: ["profiles"] });
+      void client.invalidateQueries();
     },
   });
 
@@ -180,7 +185,7 @@ export default function ProfilesPage() {
         <div>
           <h1 className="flex items-center gap-2.5 text-3xl font-bold">
             <Layers className="h-7 w-7 text-indigo-400" />
-            Content Profiles
+            Profiles
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
             Manage sources, branding, schedules and accounts for each profile.
@@ -195,43 +200,15 @@ export default function ProfilesPage() {
           }}
         >
           <Plus className="h-4 w-4" />
-          {showCreate ? "Close builder" : "New content profile"}
+          {showCreate ? "Close builder" : "New profile"}
         </button>
       </div>
 
-      {data && (
-        <section className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
-          {[
-            { label: "Total profiles", value: data.totals.total_profiles },
-            { label: "Active brands", value: data.totals.active_profiles },
-            { label: "Social accounts", value: data.totals.total_accounts },
-            { label: "Connected accounts", value: data.totals.connected_accounts },
-            { label: "Total clips", value: data.totals.total_clips },
-            { label: "Planned posts", value: data.totals.total_planned_exports },
-          ].map((kpi) => (
-            <div key={kpi.label} className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
-              <p className="text-xs text-zinc-400">{kpi.label}</p>
-              <p className="mt-1 text-2xl font-bold tabular-nums">{kpi.value}</p>
-            </div>
-          ))}
-        </section>
-      )}
-
-      {data?.workers && (
-        <section aria-label="Shared worker health" className="flex flex-wrap items-center gap-3 text-xs">
-          <h2 className="font-semibold">Shared worker health</h2>
-          <p className="basis-full text-zinc-400">
-            Each tab keeps its own profile. Each processing slot can run one profile at a time.
-            Pausing a profile leaves its queued jobs in place and lets running jobs finish.
-          </p>
-          {data.workers.map(worker => (
-            <span key={worker.name} className="rounded border border-zinc-700 px-2 py-1">
-              {formatStatus(worker.name)} · {formatStatus(worker.status)}
-              {worker.concurrency && ` · ${worker.concurrency} ${worker.concurrency === 1 ? "slot" : "slots"}`}
-            </span>
-          ))}
-        </section>
-      )}
+      {data && <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-zinc-400">
+        <span>Active profiles · {data.totals.active_profiles}</span>
+        <span>Connected accounts · {data.totals.connected_accounts}</span>
+        <span>Planned exports · {data.totals.total_planned_exports}</span>
+      </div>}
 
       {showCreate && (
         <section className="space-y-4 rounded-xl border border-indigo-500/40 bg-zinc-900 p-6">
@@ -364,16 +341,16 @@ export default function ProfilesPage() {
             </div>
             <div className="grid grid-cols-2 gap-2">
               <label>
-                Daily post target
+                Daily goal (planning only)
                 <input type="number" name="daily_post_target" min={1} max={50} defaultValue={selectedPreset?.daily_post_target ?? 3} className={field} />
               </label>
               <label>
                 Review mode
                 <select name="review_mode" className={field} defaultValue={selectedPreset?.review_mode ?? "hybrid_autopilot"}>
                   <option value="human_review">Human Review</option>
-                  <option value="hybrid_autopilot">Hybrid Autopilot</option>
-                  <option value="full_autopilot">Full Autopilot</option>
+                  <option value="hybrid_autopilot">Hybrid review</option>
                 </select>
+                <span className="block pt-1 text-xs text-zinc-400">Changing review mode pauses automation. Enable it separately in Autopilot.</span>
               </label>
             </div>
             <div className="flex flex-wrap items-center gap-4 md:col-span-2">
@@ -441,7 +418,8 @@ export default function ProfilesPage() {
                   caption_style: String(fd.get("caption_style") || "bold_yellow"),
                   audio_loudnorm: fd.has("audio_loudnorm"),
                   daily_post_target: Number(fd.get("daily_post_target") || 3),
-                  review_mode: String(fd.get("review_mode") || "hybrid_autopilot"),
+                  ...(fd.get("review_mode") !== (editing.publishing.review_mode === "human_review" ? "human_review" : "hybrid_autopilot")
+                    ? {review_mode: String(fd.get("review_mode"))} : {}),
                   auto_sourcing_enabled: fd.has("auto_sourcing_enabled"),
                   auto_sourcing_inactivity_days: Number(fd.get("auto_sourcing_inactivity_days") || 3),
                 },
@@ -519,16 +497,16 @@ export default function ProfilesPage() {
             </label>
             <div className="grid grid-cols-2 gap-2">
               <label>
-                Daily target
+                Daily goal (planning only)
                 <input type="number" name="daily_post_target" min={1} max={50} defaultValue={editing.publishing.daily_post_target} className={field} />
               </label>
               <label>
                 Review mode
-                <select name="review_mode" defaultValue={editing.publishing.review_mode} className={field}>
+                <select name="review_mode" defaultValue={editing.publishing.review_mode === "human_review" ? "human_review" : "hybrid_autopilot"} className={field}>
                   <option value="human_review">Human Review</option>
-                  <option value="hybrid_autopilot">Hybrid Autopilot</option>
-                  <option value="full_autopilot">Full Autopilot</option>
+                  <option value="hybrid_autopilot">Hybrid review</option>
                 </select>
+                <span className="block pt-1 text-xs text-zinc-400">Changing review mode pauses automation. Enable it separately in Autopilot.</span>
               </label>
             </div>
             <div className="flex flex-wrap items-center gap-4">
@@ -561,9 +539,14 @@ export default function ProfilesPage() {
       {query.isPending && <p className="text-sm text-zinc-400">Loading content profiles…</p>}
       {query.error && <p role="alert" className="text-sm text-red-300">{query.error.message}</p>}
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      {(archiveMutation.error || (updateMutation.error && !editing)) && <p role="alert" className="text-red-300">{(archiveMutation.error ?? updateMutation.error)?.message}</p>}
+      <div className="space-y-3">
         {(data?.profiles ?? []).map((profile) => {
           const isCurrent = profile.slug === activeSlug;
+          const stats = profile.stats;
+          const jobIssues = (stats.jobs.failed ?? 0) + (stats.jobs.interrupted ?? 0);
+          const time = (date: string | null) => date ? new Date(date).toLocaleString(undefined, {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}) : "—";
+          const jump = () => { if (!isCurrent) setActiveProfileSlug(profile.slug); };
           return (
             <article
               key={profile.id}
@@ -574,7 +557,7 @@ export default function ProfilesPage() {
               }`}
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 grow basis-60">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-lg font-semibold text-white">{profile.name}</h2>
                     <span className="rounded-full border border-zinc-700 bg-zinc-950 px-2.5 py-0.5 text-[11px] text-indigo-300">
@@ -619,6 +602,7 @@ export default function ProfilesPage() {
                     onClick={() => {
                       setShowCreate(false);
                       setEditing(profile);
+                      window.scrollTo({top:0});
                     }}
                   >
                     <Edit3 className="h-3.5 w-3.5" /> Edit
@@ -647,6 +631,7 @@ export default function ProfilesPage() {
                   {!profile.is_default && (
                     <button
                       type="button"
+                      aria-label={`Archive ${profile.name}`}
                       className="rounded-lg border border-red-900/60 px-2.5 py-1.5 text-xs text-red-300 hover:bg-red-950/50"
                       onClick={() => {
                         if (window.confirm(`Archive profile "${profile.name}"? Historical data is preserved.`)) {
@@ -660,49 +645,29 @@ export default function ProfilesPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs sm:grid-cols-4">
-                <div>
-                  <p className="text-zinc-500">Sources / Videos</p>
-                  <p className="mt-0.5 font-semibold text-zinc-200">{profile.stats.sources_count} / {profile.stats.videos_count}</p>
-                </div>
-                <div>
-                  <p className="text-zinc-500">Clips (Approved)</p>
-                  <p className="mt-0.5 font-semibold text-zinc-200">{profile.stats.clips_count} ({profile.stats.approved_clips_count})</p>
-                </div>
-                <div>
-                  <p className="text-zinc-500">Daily Target</p>
-                  <p className="mt-0.5 font-semibold text-zinc-200">{profile.publishing.daily_post_target}/day · {formatStatus(profile.publishing.review_mode)}</p>
-                </div>
-                <div>
-                  <p className="text-zinc-500">Planned Posts</p>
-                  <p className="mt-0.5 font-semibold text-zinc-200">{profile.stats.planned_exports_count}</p>
-                </div>
+              <div className="grid grid-cols-2 gap-4 rounded-xl bg-black/25 p-4 text-sm sm:grid-cols-3 xl:grid-cols-6">
+                {[
+                  ["Running / queued", (stats.jobs.running ?? 0) + " / " + (stats.jobs.queued ?? 0), "/processing"],
+                  ["Needs review", stats.pending_reviews, "/reviews"],
+                  ["Approved", stats.approved_clips_count, "/clips"],
+                  ["Next export", time(stats.next_export_at), "/schedule"],
+                  ["Last verified", time(stats.last_verified_at), "/schedule"],
+                  ["Verified views", stats.verified_views?.toLocaleString() ?? "—", "/analytics"],
+                ].map(([label,value,href]) => <Link key={label} href={String(href)} onClick={jump} className="hover:text-indigo-300">
+                  <span className="block text-xs text-zinc-400">{label}</span><span className="mt-1 block font-semibold tabular-nums">{value}</span>
+                </Link>)}
               </div>
-
-              <div className="flex flex-wrap gap-2 text-[11px] text-zinc-300">
-                <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1">
-                  Running {profile.stats.jobs?.running ?? 0} · Queued {profile.stats.jobs?.queued ?? 0} · Failed {profile.stats.jobs?.failed ?? 0} · Interrupted {profile.stats.jobs?.interrupted ?? 0}
-                </span>
-                <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1">
-                  Last supervisor pass · {profile.stats.supervisor_status ? formatStatus(profile.stats.supervisor_status) : "No recent report"}
-                </span>
-                <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1">
-                  Clips: {profile.clipping_rules.min_clip_seconds}–{profile.clipping_rules.max_clip_seconds}s (max {profile.clipping_rules.max_clips_per_video})
-                </span>
-                <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1">
-                  Framing: {formatStatus(profile.branding.framing_mode)}
-                </span>
-                <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1">
-                  Captions: {formatStatus(profile.branding.caption_style)}
-                </span>
-                <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1">
-                  Watermark: {profile.branding.watermark_handle || "None"}
-                </span>
-                <span className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1">
-                  Auto-source: {profile.stats.auto_sourcing_enabled ? `On (${profile.stats.auto_sourcing_inactivity_days}d)` : "Off"}
-                </span>
+              <div className="flex flex-wrap items-center gap-3 text-xs text-amber-300">
+                {stats.overdue_exports > 0 && <Link href="/schedule" onClick={jump}>Past due · {stats.overdue_exports} →</Link>}
+                {stats.permissions_to_verify > 0 && <Link href="/sources#permissions" onClick={jump}>{stats.permissions_to_verify} permissions to verify →</Link>}
+                {jobIssues > 0 && <Link href="/processing" onClick={jump}>{jobIssues} failed or interrupted jobs →</Link>}
+                {stats.videos_count === 0 && <Link href="/sources" onClick={jump}>Add a source →</Link>}
+                {!stats.connected_accounts_count && <Link href="/accounts" onClick={jump}>No connected accounts →</Link>}
               </div>
-
+              <details className="text-xs text-zinc-400">
+                <summary>Profile details and accounts</summary>
+                <p className="my-3">{stats.videos_count} videos · {stats.clips_count} clips · Goal {profile.publishing.daily_post_target}/day · {profile.publishing.review_mode === "human_review" ? "Human review" : "Hybrid review"} · {formatStatus(profile.branding.caption_style)} captions</p>
+                <p className="my-3">Last supervisor pass · {stats.supervisor_status ? formatStatus(stats.supervisor_status) : "No recent report"}</p>
               <div className="space-y-1.5 border-t border-zinc-800 pt-3">
                 <div className="flex items-center justify-between text-xs">
                   <span className="flex items-center gap-1.5 font-medium text-zinc-300">
@@ -738,10 +703,18 @@ export default function ProfilesPage() {
                   </div>
                 )}
               </div>
+              </details>
             </article>
           );
         })}
       </div>
+      {data?.workers && <section className="space-y-3 text-xs text-zinc-400">
+        <h2 className="text-sm font-semibold text-zinc-200">Shared workers</h2>
+        <div className="flex flex-wrap gap-2">{data.workers.map(w => <span key={w.name} className="rounded-lg border border-white/10 px-3 py-2">
+          {formatStatus(w.name)} · {formatStatus(w.status)} {w.concurrency && `· ${w.concurrency} slots`}
+        </span>)}</div>
+        <p>Each tab has its own profile. Pausing stops new work while running jobs finish. Queued jobs stay in place.</p>
+      </section>}
     </div>
   );
 }

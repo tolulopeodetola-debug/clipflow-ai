@@ -165,6 +165,18 @@ def processing_health(concurrency):
         report("stopped")
 
 
+def slot_limit(concurrency):
+    from os import getenv
+    from app.services.worker_manager import available_slots, host_resources
+    if getenv("CLIPFLOW_ADAPTIVE_SLOTS") != "1":
+        return concurrency
+    try:
+        return available_slots(concurrency, host_resources())
+    except OSError:
+        logger.warning("Resource probe unavailable, limiting processing to one slot.")
+        return 1
+
+
 def run_worker(
     stop_event,
     poll_interval=DEFAULT_POLL_INTERVAL,
@@ -204,9 +216,15 @@ def run_worker(
             with processing_health(concurrency), ThreadPoolExecutor(max_workers=concurrency) as pool:
                 pending = set()
                 while not stop_event.is_set():
-                    while len(pending) < concurrency and not stop_event.is_set():
-                        pending.add(pool.submit(process_next_job, concurrency))
-                    done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                    capacity = slot_limit(concurrency)
+                    while len(pending) < capacity and not stop_event.is_set():
+                        pending.add(pool.submit(process_next_job, capacity))
+                    if not pending:
+                        stop_event.wait(poll_interval)
+                        continue
+                    done, pending = wait(pending, timeout=poll_interval, return_when=FIRST_COMPLETED)
+                    if not done:
+                        continue
                     results = [future.result() for future in done]
                     if not any(results):
                         stop_event.wait(poll_interval)

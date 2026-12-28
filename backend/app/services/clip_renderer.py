@@ -145,6 +145,28 @@ def _watermark_filter(watermark):
     )
 
 
+def speaking_face(gray, following, faces):
+    """Prefer sustained lower-face motion over general motion or static face size."""
+    import cv2
+    import numpy as np
+    largest = max(faces, key=lambda face: int(face[2])*int(face[3]))
+    if not following or len(faces) < 2:
+        return largest
+    def activity(rect):
+        x,y,w,h = map(int,rect)
+        patches = [cv2.resize(frame[y:y+h,x:x+w],(48,48)) for frame in [gray,*following]]
+        signal = []
+        for before,after in zip(patches,patches[1:]):
+            change = cv2.absdiff(before,after)
+            cheeks = float(change[15:29,8:40].mean())
+            lips = float(change[29:42,12:36].mean())
+            signal.append(lips - 1.25*cheeks)
+        return float(np.median(signal))
+    scores = [(activity(rect),rect) for rect in faces]
+    best, face = max(scores,key=lambda pair:pair[0])
+    return face if best >= 4 else largest
+
+
 def detect_speaker_center_ratio(
     source_path: Path,
     start: float,
@@ -187,8 +209,14 @@ def detect_speaker_center_ratio(
                 faces = profile.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(40, 40))
             if len(faces) == 0:
                 continue
-            # Prefer largest detected face in frame
-            x, _y, w, _h = max(faces, key=lambda rect: int(rect[2]) * int(rect[3]))
+            following = []
+            if len(faces) > 1 and ts+.24 < start+duration:
+                for _ in range(5):
+                    ok, extra = cap.read()
+                    if not ok or extra is None or extra.shape != frame.shape:
+                        break
+                    following.append(cv2.cvtColor(extra,cv2.COLOR_BGR2GRAY))
+            x, _y, w, _h = speaking_face(gray,following,faces)
             centers.append((float(x) + float(w) / 2.0) / float(frame.shape[1]))
     finally:
         cap.release()
@@ -385,6 +413,7 @@ def build_render_filter_args(
     caption_path: Path,
     watermark=None,
     framing_mode: str = "pad",
+    crop_center: float | None = None,
 ) -> list[str]:
     """Build FFmpeg video filter args for pad, blur_fill, or scene-aware dynamic smart_crop."""
     mode = (framing_mode or "pad").strip().lower()
@@ -398,7 +427,8 @@ def build_render_filter_args(
         return ["-vf", vertical_filter(caption_path, watermark)]
 
     if mode == "smart_crop":
-        crop_segments = detect_dynamic_crop_segments(source_path, start, duration)
+        crop_segments = ([{"center_x":crop_center}] if crop_center is not None else
+                         detect_dynamic_crop_segments(source_path, start, duration))
         if crop_segments:
             x_expr = build_dynamic_crop_x_expression(crop_segments)
             crop_expr = (

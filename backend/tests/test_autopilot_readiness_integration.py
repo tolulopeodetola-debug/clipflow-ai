@@ -847,6 +847,109 @@ class TestAutopilotReadinessIntegration(unittest.TestCase):
         self.db.commit()
         return sessionmaker(self.engine), self.workspace.id, pid
 
+    def test_abandoned_plan_releases_unused_handoff(self):
+        from app.api.distribution import calendar, PlanChange, record_decision, withdraw_handoff, Withdrawal
+        from fastapi import HTTPException
+        factory, _, pid = self.due_plan()
+        with factory() as db:
+            row = calendar(db)["plans"][0]
+        with factory() as db, self.assertRaises(HTTPException):
+            record_decision(pid,PlanChange(state="abandoned",reason="Not checked",
+                expected_updated_at=row["updated_at"]),db)
+        with factory() as db:
+            checked = record_decision(pid,PlanChange(state="confirmed_unpublished",reason="Checked fixture",
+                expected_updated_at=row["updated_at"]),db)
+        with factory() as db:
+            record_decision(pid,PlanChange(state="abandoned",reason="Discard plan",
+                expected_updated_at=checked["updated_at"]),db)
+        with factory() as db:
+            result = calendar(db)
+            self.assertEqual(result["plans"][0]["status"],"cancelled")
+            self.assertTrue(result["handoffs"][0]["can_withdraw"])
+        with factory() as db:
+            self.assertTrue(withdraw_handoff(row["handoff_id"], Withdrawal(reason="Revise the cut",
+                confirmed_unpublished=True),db)["changed"])
+
+    def test_manual_report_closes_plan_without_fabricating_metrics(self):
+        from app.api.distribution import calendar, PlanChange, record_decision, cancel, Cancel, download
+        from app.services.portfolio_metrics import export_progress
+        from app.models import DeliveryEvent
+        from fastapi import HTTPException
+        factory, workspace, pid = self.due_plan()
+        with factory() as db:
+            row = calendar(db)["plans"][0]
+            self.assertEqual(row["delivery_mode"], "manual")
+        with factory() as db, self.assertRaises(HTTPException):
+            cancel(pid, Cancel(expected_updated_at=row["updated_at"]), db)
+        with factory() as db:
+            change = PlanChange(state="reported_posted", expected_updated_at=row["updated_at"],
+                reason="Checked destination", published_at=datetime.now(timezone.utc),
+                post_url="https://x.com/test/status/123?ref=test")
+            record_decision(pid, change, db)
+        with factory() as db:
+            plan = calendar(db)["plans"][0]
+            self.assertEqual(plan["decision_history"][0]["post_url"],"https://x.com/test/status/123")
+            self.assertEqual(plan["delivery_mode"], "reported_posted")
+            self.assertEqual(export_progress(db,workspace,datetime.now(timezone.utc))["overdue_exports"],0)
+            self.assertIsNone(db.scalar(select(DeliveryEvent)))
+            with self.assertRaises(HTTPException):
+                download(pid,db)
+        with factory() as db, self.assertRaises(HTTPException):
+            cancel(pid, Cancel(expected_updated_at=plan["updated_at"]), db)
+
+    def test_automatic_youtube_requires_exact_current_preview(self):
+        from app.api.distribution import calendar, PlanChange, record_decision, approval_preview, ApprovalPreview
+        from app.models import ExportPlan, DestinationConnection
+        from app.services.delivery_journal import DeliveryBlocked
+        from app.services.provider_registry import dispatch_plan
+        from app.services.plan_decisions import approved_snapshot
+        from fastapi import HTTPException
+        factory, workspace, pid = self.due_plan("YouTube Shorts")
+        with factory.begin() as db:
+            plan = db.get(ExportPlan,pid)
+            db.add(DestinationConnection(workspace_id=workspace,destination_id=plan.destination_id,
+                platform="YouTube Shorts",status="connected",external_account_id="UC"+"a"*22))
+        with factory() as db:
+            row = calendar(db)["plans"][0]
+            options = dict(privacy="unlisted", made_for_kids=True, synthetic_media=True)
+            snapshot = approval_preview(pid,ApprovalPreview(settings=options),db)
+        with factory() as db:
+            checked = record_decision(pid,PlanChange(state="confirmed_unpublished",reason="Fixture account checked",
+                expected_updated_at=row["updated_at"]),db)
+        change = PlanChange(state="automatic",reason="Fixture only",confirm_automatic=True,
+            fingerprint=snapshot["fingerprint"], settings=options, expected_updated_at=checked["updated_at"])
+        with patch("app.services.provider_registry.live_publishing_enabled",return_value=False), factory() as db:
+            with self.assertRaises(HTTPException):
+                record_decision(pid,change,db)
+        with patch("app.services.provider_registry.live_publishing_enabled",return_value=True):
+            with factory() as db, self.assertRaises(HTTPException):
+                altered = change.model_copy(deep=True)
+                altered.settings.synthetic_media = False
+                record_decision(pid,altered,db)
+            with factory() as db:
+                grant = record_decision(pid,change,db)
+                from app.workers.delivery_worker import run_delivery_cycle
+                from datetime import datetime, timedelta, timezone
+                expired = run_delivery_cycle(factory,workspace,now=datetime.now(timezone.utc)+timedelta(minutes=31))
+                self.assertEqual(expired["due_plans"], [])
+            with patch("app.services.provider_registry.YouTubeAccount"), patch("app.services.provider_registry.submit") as submit:
+                dispatch_plan(factory,workspace,pid,expected_decision_id=grant["id"],http=object(),store=object())
+                adapter, authorize = submit.call_args.args[-2:]
+                actual = adapter.upload.metadata()["status"]
+                self.assertEqual(actual, dict(privacyStatus="unlisted",selfDeclaredMadeForKids=True,
+                                              containsSyntheticMedia=True))
+                with factory.begin() as db:
+                    plan = db.get(ExportPlan,pid)
+                    self.assertTrue(authorize(db,plan))
+                    plan.planned_at += timedelta(minutes=3)
+                with factory() as db, self.assertRaises(DeliveryBlocked):
+                    approved_snapshot(db,workspace,db.get(ExportPlan,pid))
+                with factory() as db:
+                    record_decision(pid,PlanChange(state="suspended",reason="Stop approved plan",
+                        expected_updated_at=calendar(db)["plans"][0]["updated_at"]),db)
+                with factory() as db, self.assertRaises(DeliveryBlocked):
+                    authorize(db,db.get(ExportPlan,pid))
+
     def test_owner_pause_blocks_new_submission_before_authorization(self):
         from tempfile import TemporaryDirectory
         from app.services import worker_controls
@@ -1076,7 +1179,10 @@ class TestAutopilotReadinessIntegration(unittest.TestCase):
         with self.assertRaises(HTTPException):
             withdraw_handoff(identifier, body, self.db)
         self.db.rollback()
-        cancel(UUID(plan["id"]), Cancel(expected_updated_at=plan["updated_at"]), self.db)
+        from app.api.distribution import PlanChange, record_decision
+        confirmed = record_decision(UUID(plan["id"]), PlanChange(state="confirmed_unpublished",
+            reason="Fixture confirmed unused", expected_updated_at=plan["updated_at"]), self.db)
+        cancel(UUID(plan["id"]), Cancel(expected_updated_at=confirmed["updated_at"]), self.db)
         self.assertTrue(calendar(self.db)["handoffs"][0]["can_withdraw"])
         self.db.rollback()
         self.assertTrue(withdraw_handoff(identifier, body, self.db)["changed"])

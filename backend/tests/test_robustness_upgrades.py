@@ -35,6 +35,21 @@ class RobustnessUpgradeTests(unittest.TestCase):
         self.clips = self.db.scalars(select(ClipAsset).order_by(ClipAsset.id)).all()
         self.factory = sessionmaker(bind=self.db.get_bind())
 
+    def test_managed_slots_back_off_and_recover(self):
+        from app.services.worker_manager import child_environment
+        from app.workers.processing_worker import slot_limit
+        healthy = dict(disk_free=10*1024**3, cpu_count=4, load_one_minute=2, memory_used_pct=55)
+        with patch.dict(os.environ, child_environment()), patch("app.services.worker_manager.host_resources") as probe:
+            for change, expected in [({"disk_free": 1024**3},0), ({"memory_used_pct":92},1),
+                                     ({"load_one_minute":6},1), ({"disk_free":4*1024**3},1), ({},4)]:
+                probe.return_value = dict(healthy, **change)
+                self.assertEqual(slot_limit(4), expected)
+
+    def test_global_dry_run_overrides_live_switch(self):
+        from app.services.provider_registry import live_publishing_enabled
+        with patch.dict(os.environ, GLOBAL_DRY_RUN="true", CLIPFLOW_LIVE_PUBLISHING_ENABLED="1"):
+            self.assertFalse(live_publishing_enabled())
+
     def test_blur_fill_smart_crop_fallback_and_loudnorm_render(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         words = root / "words"
@@ -179,9 +194,23 @@ class RobustnessUpgradeTests(unittest.TestCase):
             self.assertEqual(res_get.status_code, 200, res_get.text)
             self.assertEqual(res_get.json()["events"][0]["text"], "Misheard wurd here")
 
+            review = CLIPS_BASE + f"{clip.id}/story-review"
+            notes = dict(completeness=42, context="Setup", emotional_arc="Flat", payoff="None", suggestion="Trim.")
+            with patch("app.services.editorial_checks.local_json_chat") as local:
+                self.assertEqual(self.api.post(review, headers={"X-ClipFlow-Profile":"absent"}).status_code, 404)
+                local.assert_not_called()
+                local.return_value = {"content": json.dumps(notes)}
+                self.assertEqual(self.api.post(review).json(), notes)
+                local.return_value = {"content": json.dumps(dict(notes, completeness=101))}
+                self.assertEqual(self.api.post(review).status_code, 503)
+
             path = CLIPS_BASE + f"{clip.id}/captions"
             self.assertEqual(self.api.get(path, headers={"X-ClipFlow-Profile":"absent"}).status_code, 404)
             self.assertEqual(self.api.put(path, json={"expected_version":3}).status_code, 409)
+            files = set(storage.rglob("*"))
+            with patch.object(caption_editor_service.subprocess,"run",side_effect=subprocess.TimeoutExpired("ffmpeg",600)):
+                self.assertEqual(self.api.put(path, json={"edits":[]}).status_code,504)
+            self.assertEqual(set(storage.rglob("*")), files)
             self.assertEqual(self.api.put(path, json={"edits":[
                 {"index":0, "text":"Test", "start_cs":200, "end_cs":150}]}).status_code, 422)
             res_put = self.api.put(
@@ -200,12 +229,43 @@ class RobustnessUpgradeTests(unittest.TestCase):
             self.assertEqual(body["quality_status"], "passed", self.db.get(ClipAsset, clip.id).quality_report)
 
             self.assertNotEqual(body["clip_id"], clip.id)
-            self.assertEqual(self.api.get(path).json(), res_get.json())
+            self.assertEqual(self.api.get(path).json()["events"], res_get.json()["events"])
+            retried = self.api.put(path,json=json.loads(res_put.request.content))
+            self.assertEqual(retried.json()["clip_id"],body["clip_id"])
             fresh = self.db.get(ClipAsset, body["clip_id"])
             self.assertEqual(fresh.review_status, "pending_review")
             res_after = self.api.get(CLIPS_BASE + f"{fresh.id}/captions").json()
             self.assertEqual(res_after["events"][0]["start"], "0:00:01.45")
             self.assertEqual(res_after["events"][0]["text"], "Fixed word here")
+
+            self.assertEqual(len(res_after["versions"]),2)
+            self.assertEqual(len(res_after["waveform"]),160)
+            trimmed = dict(trim_start_cs=150, trim_end_cs=900,framing_mode="smart_crop",crop_center=.2)
+            for mode in ("pad","blur_fill","smart_crop"):
+                preview=self.api.post(CLIPS_BASE+f"{fresh.id}/caption-preview",json={
+                    "framing_mode":mode,"crop_center":.2 if mode=="smart_crop" else None,"preview_cs":200})
+                self.assertEqual(preview.status_code,200,preview.text[:150])
+                self.assertTrue(preview.json()["image"].startswith("/9j/"))
+            self.assertEqual(self.api.put(path,json=dict(trim_start_cs=900,trim_end_cs=1450)).status_code,422)
+            short = self.api.put(CLIPS_BASE+f"{fresh.id}/captions",json=trimmed)
+            self.assertEqual(short.status_code,200,short.text)
+            child = self.db.get(ClipAsset,short.json()["clip_id"])
+            self.assertEqual(child.version,3)
+            self.assertEqual(child.duration_seconds,7.5)
+            self.assertEqual(self.db.get(Candidate,child.candidate_id).start_seconds,2.5)
+            revised=self.api.get(CLIPS_BASE+f"{child.id}/captions").json()
+            self.assertEqual(revised["events"][0]["start"],"0:00:00.00")
+            self.assertEqual(revised["events"][0]["end"],"0:00:02.60")
+            self.assertEqual(len(revised["versions"]),3)
+
+    def test_lower_face_motion_and_static_fallback(self):
+        import numpy as np
+        still=np.zeros((120,240),dtype=np.uint8)
+        talking=still.copy()
+        talking[50:69,155:195]=210
+        faces=[(0,0,110,110),(135,0,80,80)]
+        self.assertEqual(clip_renderer.speaking_face(still,[still]*3,faces),faces[0])
+        self.assertEqual(clip_renderer.speaking_face(still,[talking,still,talking],faces),faces[1])
 
     def test_worker_heartbeats_alerts_and_supervisor_pass(self):
         now = datetime.now(timezone.utc)

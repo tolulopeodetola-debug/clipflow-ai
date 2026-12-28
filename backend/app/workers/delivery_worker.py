@@ -36,6 +36,7 @@ def run_delivery_cycle(
     store=None,
 ) -> dict:
     now = now or datetime.now(timezone.utc)
+    from app.services.plan_decisions import approval_expiry, current, mode
     reconcile_candidates = []
     dispatch_candidates = []
 
@@ -68,8 +69,10 @@ def run_delivery_cycle(
                 ):
                     continue
             due = plan.planned_at.replace(tzinfo=timezone.utc) <= now
-            if due:
+            decision = current(db, plan.id)
+            if due and mode(decision) == "automatic" and now < approval_expiry(plan, decision):
                 dispatch_candidates.append({
+                    "decision_id": decision.id,
                     "plan_id": plan.id,
                     "platform": dest.platform,
                     "connected": connected,
@@ -95,7 +98,7 @@ def run_delivery_cycle(
                 if not item["connected"] or item["manual_only"]:
                     continue
                 try:
-                    res = dispatch_plan(factory, workspace, item["plan_id"], http=http, store=store)
+                    res = dispatch_plan(factory, workspace, item["plan_id"], expected_decision_id=item["decision_id"], http=http, store=store)
                     dispatched.append({"plan_id": item["plan_id"], "state": res["state"]})
                 except (DeliveryBlocked, YouTubeError, MetaError, XError) as exc:
                     errors.append({"plan_id": item["plan_id"], "action": "dispatch", "error": str(exc)})

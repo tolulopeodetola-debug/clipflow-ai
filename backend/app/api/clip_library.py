@@ -288,6 +288,12 @@ def story_comparison(clip_id: UUID, db: Session = Depends(get_db)):
     return compare_stories(db, resolve_scoring_workspace(db), str(clip_id))
 
 
+@router.post("/clips/{clip_id}/story-review")
+def analyze_story(clip_id: UUID, db: Session = Depends(get_db)):
+    from app.services.editorial_checks import story_review
+    return story_review(db, resolve_scoring_workspace(db), str(clip_id))
+
+
 @router.post("/clips/{clip_id}/hook-options")
 def hook_options(clip_id: UUID, db: Session = Depends(get_db)):
     from app.services.editorial_checks import hook_options as generate

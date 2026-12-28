@@ -66,3 +66,6 @@ from app.models.content_profile import ContentProfile
 __all__ += ["MetricSnapshot", "ReplenishmentRun", "CleanupEvent", "DestinationConnection",
             "WorkerHeartbeat", "OperationalAlert", "PanelSession", "PanelVote", "QuarantinedClip",
             "AutoSourcingConfig", "AutoSourcingRun", "ContentProfile"]
+
+from app.models.plan_decision import PlanDecision, EditLineage
+__all__ += ["PlanDecision", "EditLineage"]

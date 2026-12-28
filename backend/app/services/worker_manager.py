@@ -15,7 +15,7 @@ def child_environment():
     env.update(DATABASE_URL=DATABASE_URL, PYTHON_DOTENV_DISABLED="1", HF_HUB_OFFLINE="1",
                CLIPFLOW_AI_PROVIDER="ollama", CLIPFLOW_TRANSCRIPTION_PROVIDER="local",
                GLOBAL_DRY_RUN="true", CLIPFLOW_LIVE_PUBLISHING_ENABLED="0",
-               CLIPFLOW_OFFLINE_SUPERVISOR="1")
+               CLIPFLOW_OFFLINE_SUPERVISOR="1", CLIPFLOW_ADAPTIVE_SLOTS="1")
     return env
 
 
@@ -110,6 +110,17 @@ workers = {"processing": ManagedWorker("app.workers.processing_worker"),
 def shutdown():
     for worker in workers.values():
         worker.control("stop")
+
+
+def available_slots(limit, resources):
+    """Back off on pressure without terminating any in-flight jobs."""
+    if resources["disk_free"] < 2 * 1024**3:
+        return 0
+    if (resources["disk_free"] < 5 * 1024**3
+            or (resources["memory_used_pct"] or 0) >= 90
+            or resources["load_one_minute"] > (resources["cpu_count"] or 1)):
+        return min(1, limit)
+    return limit
 
 
 def host_resources():

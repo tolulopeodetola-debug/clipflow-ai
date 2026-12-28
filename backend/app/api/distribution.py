@@ -19,7 +19,9 @@ from app.services.source_observations import references_current
 from app.services.autopilot_eligibility_service import evaluate_autopilot_eligibility
 from app.services.autopilot_handoff_service import verify_existing_handoff, AutopilotHandoffError
 from app.services.clip_library_service import clip_query
-from app.services.delivery_journal import latest as latest_delivery
+from app.services.delivery_journal import latest as latest_delivery, DeliveryBlocked
+from app.services import plan_decisions as decisions
+from app.models import PlanDecision
 from app.services.content_rights_verification_service import verify_content_rights
 from app.services.provider_capabilities import list_capabilities
 from app.services.provider_errors import canonical_release_url
@@ -190,6 +192,15 @@ def calendar(db: Session = Depends(get_db)):
         ExportPlan.destination_id.in_([a.id for a in accounts]),
         ExportPlan.handoff_id.in_([h.id for h, _, _ in handoffs])).order_by(ExportPlan.planned_at)).all()
     latest_by_plan = {p.id: latest_delivery(db, p.id) for p in plans}
+    by_id = {p.id: p for p in plans}
+    history = {p.id: [] for p in plans}
+    for item in db.scalars(select(PlanDecision).where(PlanDecision.plan_id.in_(list(history)))
+                           .order_by(PlanDecision.id.desc())):
+        history[item.plan_id].append(dict(id=item.id,state=item.state,reason=item.reason,
+            expires_at=utc(decisions.approval_expiry(by_id[item.plan_id],item)) if item.state=="automatic" else None,
+            recorded_at=utc(item.recorded_at), settings=item.snapshot.get("settings"),
+            media_sha256=item.snapshot.get("media_sha256"), planned_at=item.snapshot.get("planned_at"),
+            account=item.snapshot.get("account"), post_url=item.snapshot.get("post_url"), published_at=item.snapshot.get("published_at")))
 
     def conn_payload(account):
         c = connections.get(account.id)
@@ -243,6 +254,8 @@ def calendar(db: Session = Depends(get_db)):
                          for h, title, video_id in handoffs],
             "plans": [{"id": p.id, "destination_id": p.destination_id, "handoff_id": p.handoff_id,
                        "planned_at": utc(p.planned_at), "status": p.status, "updated_at": utc(p.updated_at),
+                       "decision_history": history[p.id],
+                       "delivery_mode": history[p.id][0]["state"] if history[p.id] else "manual",
                        "latest_delivery": delivery_payload(p)}
                       for p in plans], "publishing_authorized": False}
 
@@ -332,6 +345,9 @@ def download(plan_id: UUID, db: Session = Depends(get_db)):
         ExportPlan.id == str(plan_id), Destination.workspace_id == workspace))
     if not record or record.status != "planned":
         raise HTTPException(409, "An active plan is required.")
+    decisions.may_change(db, record)
+    if latest_delivery(db, record.id) or decisions.mode(decisions.current(db,record.id)) == "automatic":
+        raise HTTPException(409, "Check delivery before exporting this plan.")
     handoff = db.get(PublishingHandoff, record.handoff_id)
     path = validate_handoff(db, workspace, handoff, record.planned_at.replace(tzinfo=timezone.utc))
     return FileResponse(path, filename=f"clipflow-{handoff.clip_asset_id}.mp4",
@@ -351,6 +367,8 @@ def check_slot(slot: Slot, db: Session):
     existing = db.scalar(select(ExportPlan).where(ExportPlan.destination_id == account.id,
                                                  ExportPlan.handoff_id == handoff.id))
     unchanged = bool(existing and existing.status == "planned" and utc(existing.planned_at) == when.isoformat())
+    if existing and not unchanged:
+        decisions.may_change(db, existing)
     if existing and not unchanged and latest_delivery(db, existing.id):
         raise HTTPException(409, "Delivery history exists. Reconcile before changing this plan.")
     if not unchanged and (utc(existing.updated_at) if existing else None) != slot.expected_updated_at:
@@ -359,7 +377,7 @@ def check_slot(slot: Slot, db: Session):
     count = 0
     for other in db.scalars(select(ExportPlan).where(ExportPlan.destination_id == account.id,
                                                     ExportPlan.status == "planned")):
-        if other is existing:
+        if other is existing or decisions.mode(decisions.current(db,other.id))=="abandoned":
             continue
         time = other.planned_at.replace(tzinfo=timezone.utc)
         if abs(time - when) < timedelta(minutes=account.spacing_minutes):
@@ -389,6 +407,8 @@ def plan(slot: Slot, db: Session = Depends(get_db)):
     record.planned_at, record.status = when, "planned"
     db.add(record)
     db.flush()
+    if existing:
+        decisions.append(db, record, "manual", "Rescheduled for manual export. Prior authorization cleared.")
     result = {"id": record.id, "changed": True, "publishing_authorized": False}
     db.commit()
     return result
@@ -409,6 +429,8 @@ def cancel(plan_id: UUID, change: Cancel, db: Session = Depends(get_db)):
         raise HTTPException(409, "Delivery history exists. Reconcile before cancelling.")
     if utc(record.updated_at) != change.expected_updated_at:
         raise HTTPException(409, "Plan changed. Refresh before cancelling.")
+    decisions.may_change(db, record)
+    decisions.append(db, record, "manual", "Plan cancelled. Prior authorization cleared.")
     record.status = "cancelled"
     db.commit()
     return {"status": "cancelled"}
@@ -538,12 +560,58 @@ def plan_delivery_events(plan_id: UUID, db: Session = Depends(get_db)):
     }
 
 
+class ApprovalPreview(Input):
+    settings: YouTubePreview | None = None
+
+
+class PlanChange(ApprovalPreview):
+    state: Literal["manual", "awaiting_approval", "automatic", "suspended",
+                   "confirmed_unpublished", "reported_posted", "abandoned"]
+    expected_updated_at: str
+    reason: str = Field(min_length=3, max_length=500)
+    post_url: str | None = Field(default=None, max_length=512)
+    published_at: AwareDatetime | None = None
+    confirm_automatic: StrictBool = False
+    fingerprint: str | None = Field(default=None, max_length=64)
+
+
+def owned_plan(db, workspace, plan_id):
+    row = db.scalar(select(ExportPlan).join(Destination)
+        .join(PublishingHandoff, PublishingHandoff.id == ExportPlan.handoff_id)
+        .where(ExportPlan.id == str(plan_id), Destination.workspace_id == workspace,
+               PublishingHandoff.workspace_id == workspace, PublishingHandoff.withdrawn_at.is_(None)))
+    if not row:
+        raise HTTPException(404, "Plan unavailable.")
+    return row
+
+
+@router.post("/plans/{plan_id}/approval-preview")
+def approval_preview(plan_id: UUID, body: ApprovalPreview, db: Session = Depends(get_db)):
+    workspace = owner(db)
+    plan = owned_plan(db, workspace, plan_id)
+    try:
+        return decisions.preview(db, workspace, plan, body.settings.model_dump() if body.settings else {}, offline=True)
+    except (DeliveryBlocked, OSError) as exc:
+        raise HTTPException(409, str(exc) if isinstance(exc, DeliveryBlocked) else "Check the render.") from None
+
+
+@router.post("/plans/{plan_id}/decisions")
+def record_decision(plan_id: UUID, body: PlanChange, db: Session = Depends(get_db)):
+    db.execute(text("BEGIN IMMEDIATE"))
+    workspace = owner(db)
+    plan = owned_plan(db, workspace, plan_id)
+    try:
+        item = decisions.decide(db, workspace, plan, body)
+    except (DeliveryBlocked, OSError) as exc:
+        raise HTTPException(409, str(exc) if isinstance(exc, DeliveryBlocked) else "Check the render.") from None
+    result = dict(id=item.id, state=item.state, updated_at=utc(plan.updated_at))
+    db.commit()
+    return result
+
+
 class PublishPlanInput(Input):
     authorized: StrictBool
-    privacy: Literal["private", "unlisted", "public"] = "private"
-    made_for_kids: StrictBool = False
-    synthetic_media: StrictBool = False
-    public_media_url: str | None = Field(default=None, max_length=2000)
+    decision_id: int = Field(strict=True, gt=0)
 
 
 @router.post("/plans/{plan_id}/publish")
@@ -566,10 +634,7 @@ def publish_plan(plan_id: UUID, body: PublishPlanInput, db: Session = Depends(ge
             factory,
             workspace,
             str(plan_id),
-            privacy=body.privacy,
-            made_for_kids=body.made_for_kids,
-            synthetic_media=body.synthetic_media,
-            public_media_url=body.public_media_url,
+            expected_decision_id=body.decision_id,
         )
     except (DeliveryBlocked, YouTubeError, MetaError, XError) as exc:
         raise HTTPException(409, str(exc)) from exc

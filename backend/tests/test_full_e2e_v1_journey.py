@@ -202,12 +202,36 @@ class FullV1NorthStarJourneyTests(unittest.TestCase):
         # 4. Delivery worker dry-run sees the due plan without dispatching
         with patch.dict(os.environ, {"CLIPFLOW_LIVE_PUBLISHING_ENABLED": "1"}):
             dry_cycle = run_delivery_cycle(self.factory, self.workspace_id, execute=False, now=now)
-            self.assertEqual(len(dry_cycle["due_plans"]), 1)
+            self.assertEqual(dry_cycle["due_plans"], [])
+            self.assertEqual(run_delivery_cycle(self.factory, self.workspace_id, execute=True,
+                now=now, http=http, store=self.store)["dispatched"], [])
+            self.db.expire_all()
+            with self.assertRaises(DeliveryBlocked):
+                dispatch_plan(self.factory, self.workspace_id, plan_x.id, http=http, store=self.store)
             self.assertEqual(dry_cycle["dispatched"], [])
 
             # Execute dispatch -> accepted -> reconcile -> verified!
             with patch("app.services.provider_registry.validate_handoff", return_value=clip_file), \
                  patch("app.api.distribution.validate_handoff", return_value=clip_file):
+                root_url = DIST_BASE + "plans/" + plan_x.id + "/"
+                view = self.api.get(DIST_BASE.rstrip("/")).json()["plans"][0]
+                self.assertEqual(view["delivery_mode"], "manual")
+                change = dict(expected_updated_at=view["updated_at"], reason="Checked fixture destination",
+                              state="confirmed_unpublished")
+                checked = self.api.post(root_url+"decisions",json=change)
+                self.assertEqual(checked.status_code, 200, checked.text)
+                self.assertEqual(self.api.post(root_url+"decisions", json=change).status_code,409)
+                change.update(expected_updated_at=checked.json()["updated_at"], state="automatic",
+                              confirm_automatic=True, fingerprint="stale")
+                self.assertEqual(self.api.post(root_url+"decisions",json=change).status_code,409)
+                inspected = self.api.post(root_url+"approval-preview", json={})
+                self.assertEqual(inspected.status_code,200,inspected.text)
+                change["fingerprint"] = inspected.json()["fingerprint"]
+                grant = self.api.post(root_url+"decisions",json=change)
+                self.assertEqual(grant.status_code,200,grant.text)
+                with self.assertRaises(DeliveryBlocked):
+                    dispatch_plan(self.factory, self.workspace_id, plan_x.id, expected_decision_id=9999,
+                                  http=http, store=self.store)
                 exec_cycle = run_delivery_cycle(
                     self.factory, self.workspace_id, execute=True, now=now, http=http, store=self.store
                 )

@@ -5,11 +5,12 @@ from app.models import DeliveryEvent, Destination, ExportPlan, ContentRightsEvid
 
 
 def export_progress(db, workspace, now):
+    from app.services.plan_decisions import closed_plans
     verified = select(DeliveryEvent.id).where(
         DeliveryEvent.plan_id == ExportPlan.id, DeliveryEvent.state == "verified"
     ).exists()
     outstanding = select(ExportPlan.planned_at).join(Destination).where(
-        Destination.workspace_id == workspace, ExportPlan.status == "planned", ~verified
+        Destination.workspace_id == workspace, ExportPlan.status == "planned", ~verified, ExportPlan.id.not_in(closed_plans())
     ).subquery()
     date = outstanding.c.planned_at
     total, due, upcoming = db.execute(select(

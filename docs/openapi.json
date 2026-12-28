@@ -1545,6 +1545,47 @@
         }
       }
     },
+    "/api/v1/clips/{clip_id}/story-review": {
+      "post": {
+        "tags": [
+          "Clip Library"
+        ],
+        "summary": "Analyze Story",
+        "operationId": "analyze_story_api_v1_clips__clip_id__story_review_post",
+        "parameters": [
+          {
+            "name": "clip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Clip Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/clips/{clip_id}/hook-options": {
       "post": {
         "tags": [
@@ -1909,6 +1950,56 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CaptionRerenderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/clips/{clip_id}/caption-preview": {
+      "post": {
+        "tags": [
+          "Clip Metadata"
+        ],
+        "summary": "Preview Captions",
+        "operationId": "preview_captions_api_v1_clips__clip_id__caption_preview_post",
+        "parameters": [
+          {
+            "name": "clip_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Clip Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FrameRequest"
               }
             }
           }
@@ -3707,6 +3798,108 @@
         }
       }
     },
+    "/api/v1/distribution/plans/{plan_id}/approval-preview": {
+      "post": {
+        "tags": [
+          "Manual export planning"
+        ],
+        "summary": "Approval Preview",
+        "operationId": "approval_preview_api_v1_distribution_plans__plan_id__approval_preview_post",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Plan Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalPreview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/distribution/plans/{plan_id}/decisions": {
+      "post": {
+        "tags": [
+          "Manual export planning"
+        ],
+        "summary": "Record Decision",
+        "operationId": "record_decision_api_v1_distribution_plans__plan_id__decisions_post",
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Plan Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/distribution/plans/{plan_id}/publish": {
       "post": {
         "tags": [
@@ -5098,6 +5291,23 @@
   },
   "components": {
     "schemas": {
+      "ApprovalPreview": {
+        "properties": {
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YouTubePreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ApprovalPreview"
+      },
       "AutoSourcingConfigBody": {
         "properties": {
           "enabled": {
@@ -5417,6 +5627,37 @@
             "type": "boolean",
             "title": "Normalize Audio",
             "default": false
+          },
+          "trim_start_cs": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Trim Start Cs",
+            "default": 0
+          },
+          "trim_end_cs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trim End Cs"
+          },
+          "crop_center": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crop Center"
           }
         },
         "additionalProperties": false,
@@ -5885,6 +6126,87 @@
         ],
         "title": "Evidence"
       },
+      "FrameRequest": {
+        "properties": {
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version"
+          },
+          "edits": {
+            "items": {
+              "$ref": "#/components/schemas/CaptionLineEdit"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Edits"
+          },
+          "framing_mode": {
+            "type": "string",
+            "enum": [
+              "pad",
+              "blur_fill",
+              "smart_crop"
+            ],
+            "title": "Framing Mode",
+            "default": "pad"
+          },
+          "normalize_audio": {
+            "type": "boolean",
+            "title": "Normalize Audio",
+            "default": false
+          },
+          "trim_start_cs": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Trim Start Cs",
+            "default": 0
+          },
+          "trim_end_cs": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trim End Cs"
+          },
+          "crop_center": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crop Center"
+          },
+          "preview_cs": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Preview Cs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "preview_cs"
+        ],
+        "title": "FrameRequest"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -6217,6 +6539,92 @@
         ],
         "title": "Pin"
       },
+      "PlanChange": {
+        "properties": {
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YouTubePreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "awaiting_approval",
+              "automatic",
+              "suspended",
+              "confirmed_unpublished",
+              "reported_posted",
+              "abandoned"
+            ],
+            "title": "State"
+          },
+          "expected_updated_at": {
+            "type": "string",
+            "title": "Expected Updated At"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 3,
+            "title": "Reason"
+          },
+          "post_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Url"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "confirm_automatic": {
+            "type": "boolean",
+            "title": "Confirm Automatic",
+            "default": false
+          },
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "state",
+          "expected_updated_at",
+          "reason"
+        ],
+        "title": "PlanChange"
+      },
       "PolicyChange": {
         "properties": {
           "enabled": {
@@ -6378,43 +6786,17 @@
             "type": "boolean",
             "title": "Authorized"
           },
-          "privacy": {
-            "type": "string",
-            "enum": [
-              "private",
-              "unlisted",
-              "public"
-            ],
-            "title": "Privacy",
-            "default": "private"
-          },
-          "made_for_kids": {
-            "type": "boolean",
-            "title": "Made For Kids",
-            "default": false
-          },
-          "synthetic_media": {
-            "type": "boolean",
-            "title": "Synthetic Media",
-            "default": false
-          },
-          "public_media_url": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 2000
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Public Media Url"
+          "decision_id": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Decision Id"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "authorized"
+          "authorized",
+          "decision_id"
         ],
         "title": "PublishPlanInput"
       },

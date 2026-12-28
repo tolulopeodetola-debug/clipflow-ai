@@ -77,11 +77,23 @@ class CaptionRerenderRequest(BaseModel):
     edits: list[CaptionLineEdit] = Field(default_factory=list, max_length=500)
     framing_mode: Literal["pad", "blur_fill", "smart_crop"] = "pad"
     normalize_audio: StrictBool = False
+    trim_start_cs: int = Field(default=0, ge=0, strict=True)
+    trim_end_cs: int | None = Field(default=None, gt=0, strict=True)
+    crop_center: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
 
 
 @router.get("/{clip_id}/captions")
 def read_clip_captions(clip_id: str, db: Session = Depends(get_db)):
-    return get_clip_captions(db, clip_id)
+    return get_clip_captions(db, clip_id, editor=True)
+
+
+class FrameRequest(CaptionRerenderRequest):
+    preview_cs: int = Field(ge=0, strict=True)
+
+
+@router.post("/{clip_id}/caption-preview")
+def preview_captions(clip_id: str, request: FrameRequest, db: Session = Depends(get_db)):
+    return update_captions_and_rerender(db, clip_id, **request.model_dump())
 
 
 @router.put("/{clip_id}/captions")
@@ -90,13 +102,6 @@ def edit_clip_captions(
     request: CaptionRerenderRequest,
     db: Session = Depends(get_db),
 ):
-    result = update_captions_and_rerender(
-        db,
-        clip_id,
-        expected_version=request.expected_version,
-        edits=[item.model_dump() for item in request.edits],
-        framing_mode=request.framing_mode,
-        normalize_audio=request.normalize_audio,
-    )
+    result = update_captions_and_rerender(db, clip_id, **request.model_dump())
     db.commit()
     return result

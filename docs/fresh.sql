@@ -27,6 +27,8 @@ CREATE INDEX ix_clip_scores_policy_id ON clip_scores (policy_id);
 CREATE INDEX ix_content_rights_video_created ON content_rights_evidence (video_id, created_at);
 CREATE INDEX ix_content_rights_workspace_video ON content_rights_evidence (workspace_id, video_id);
 CREATE INDEX ix_destination_connections_workspace_id ON destination_connections (workspace_id);
+CREATE INDEX ix_edit_lineage_parent_id ON edit_lineage (parent_id);
+CREATE INDEX ix_edit_lineage_root_id ON edit_lineage (root_id);
 CREATE INDEX ix_export_plans_destination_id ON export_plans (destination_id);
 CREATE INDEX ix_metric_snapshots_clip_asset_id ON metric_snapshots (clip_asset_id);
 CREATE INDEX ix_metric_snapshots_destination_id ON metric_snapshots (destination_id);
@@ -38,6 +40,7 @@ CREATE INDEX ix_panel_sessions_clip_asset_id ON panel_sessions (clip_asset_id);
 CREATE INDEX ix_panel_sessions_created_at ON panel_sessions (created_at);
 CREATE INDEX ix_panel_sessions_workspace_id ON panel_sessions (workspace_id);
 CREATE INDEX ix_panel_votes_session_id ON panel_votes (session_id);
+CREATE INDEX ix_plan_decisions_plan_id ON plan_decisions (plan_id);
 CREATE INDEX ix_processing_jobs_created_at ON processing_jobs (created_at);
 CREATE INDEX ix_processing_jobs_status ON processing_jobs (status);
 CREATE INDEX ix_processing_jobs_video_id ON processing_jobs (video_id);
@@ -111,13 +114,13 @@ CREATE TABLE "autopilot_events" (
 	state_version INTEGER NOT NULL, 
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
-	CONSTRAINT ck_autopilot_event_new_state CHECK (new_state IN ('awaiting_eligibility', 'blocked', 'pending_review', 'held', 'rejected', 'approved', 'handoff_pending', 'queued')),
-	CONSTRAINT uq_autopilot_event_lifecycle_version UNIQUE (clip_autopilot_id, state_version), 
-	CONSTRAINT ck_autopilot_event_previous_state CHECK (previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review', 'held', 'rejected', 'approved', 'handoff_pending', 'queued')), 
-	CONSTRAINT ck_autopilot_event_actor CHECK (actor IN ('human', 'automation', 'system')),
-	CONSTRAINT ck_autopilot_event_state_changed CHECK (previous_state != new_state),
 	CONSTRAINT ck_autopilot_event_event CHECK (event IN ('eligibility_passed', 'eligibility_failed', 'reevaluate', 'human_hold', 'human_release', 'human_release_approved', 'human_reject', 'human_reopen', 'human_approve', 'automatic_approve', 'request_handoff', 'handoff_completed', 'handoff_cancelled')),
+	CONSTRAINT ck_autopilot_event_actor CHECK (actor IN ('human', 'automation', 'system')),
 	CONSTRAINT ck_autopilot_event_state_version CHECK (state_version >= 2),
+	CONSTRAINT ck_autopilot_event_new_state CHECK (new_state IN ('awaiting_eligibility', 'blocked', 'pending_review', 'held', 'rejected', 'approved', 'handoff_pending', 'queued')),
+	CONSTRAINT ck_autopilot_event_previous_state CHECK (previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review', 'held', 'rejected', 'approved', 'handoff_pending', 'queued')),
+	CONSTRAINT uq_autopilot_event_lifecycle_version UNIQUE (clip_autopilot_id, state_version), 
+	CONSTRAINT ck_autopilot_event_state_changed CHECK (previous_state != new_state),
 	CONSTRAINT ck_autopilot_event_transition CHECK ((event = 'eligibility_passed' AND actor = 'system' AND previous_state IN ('awaiting_eligibility', 'blocked') AND new_state = 'pending_review') OR (event = 'eligibility_failed' AND actor = 'system' AND previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review') AND new_state = 'blocked') OR (event = 'reevaluate' AND actor = 'system' AND previous_state IN ('blocked') AND new_state = 'awaiting_eligibility') OR (event = 'human_hold' AND actor = 'human' AND previous_state IN ('approved', 'awaiting_eligibility', 'blocked', 'handoff_pending', 'pending_review') AND new_state = 'held') OR (event = 'human_release' AND actor = 'human' AND previous_state IN ('held') AND new_state = 'awaiting_eligibility') OR (event = 'human_reject' AND actor = 'human' AND previous_state IN ('awaiting_eligibility', 'blocked', 'held', 'pending_review') AND new_state = 'rejected') OR (event = 'human_reopen' AND actor = 'human' AND previous_state IN ('approved', 'handoff_pending', 'rejected') AND new_state = 'awaiting_eligibility') OR (event = 'human_approve' AND actor = 'human' AND previous_state IN ('awaiting_eligibility', 'blocked', 'pending_review') AND new_state = 'approved') OR (event = 'automatic_approve' AND actor = 'automation' AND previous_state IN ('pending_review') AND new_state = 'approved') OR (event = 'request_handoff' AND actor = 'system' AND previous_state IN ('approved') AND new_state = 'handoff_pending') OR (event = 'handoff_completed' AND actor = 'system' AND previous_state IN ('handoff_pending', 'queued') AND new_state = 'queued') OR (event = 'handoff_cancelled' AND actor = 'system' AND previous_state IN ('handoff_pending') AND new_state = 'approved') OR (event = 'human_release_approved' AND actor = 'human' AND previous_state IN ('held') AND new_state = 'approved') OR (event = 'human_reopen' AND actor = 'human' AND previous_state = 'queued' AND new_state = 'awaiting_eligibility')),
 	FOREIGN KEY(clip_autopilot_id) REFERENCES clip_autopilots (id) ON DELETE CASCADE
 );
@@ -416,6 +419,18 @@ CREATE TABLE destinations (
 	CONSTRAINT ck_destination_spacing CHECK (spacing_minutes BETWEEN 1 AND 1440), 
 	FOREIGN KEY(workspace_id) REFERENCES workspaces (id)
 );
+CREATE TABLE edit_lineage (
+	clip_id VARCHAR(36) NOT NULL,
+	parent_id VARCHAR(36) NOT NULL,
+	root_id VARCHAR(36) NOT NULL,
+	request_key VARCHAR(64) NOT NULL,
+	settings JSON NOT NULL,
+	PRIMARY KEY (clip_id),
+	FOREIGN KEY(clip_id) REFERENCES clip_assets (id),
+	FOREIGN KEY(parent_id) REFERENCES clip_assets (id),
+	FOREIGN KEY(root_id) REFERENCES clip_assets (id),
+	UNIQUE (request_key)
+);
 CREATE TABLE export_plans (
 	id VARCHAR(36) NOT NULL, 
 	destination_id VARCHAR(36) NOT NULL, 
@@ -530,6 +545,18 @@ CREATE TABLE panel_votes (
 	CONSTRAINT ck_panel_vote_score CHECK (score >= 0 AND score <= 100), 
 	FOREIGN KEY(session_id) REFERENCES panel_sessions (id) ON DELETE CASCADE
 );
+CREATE TABLE plan_decisions (
+	id INTEGER NOT NULL,
+	plan_id VARCHAR(36) NOT NULL,
+	state VARCHAR(32) NOT NULL,
+	recorded_at DATETIME NOT NULL,
+	reason TEXT NOT NULL,
+	snapshot JSON NOT NULL,
+	post_key VARCHAR(512),
+	PRIMARY KEY (id),
+	FOREIGN KEY(plan_id) REFERENCES export_plans (id),
+	UNIQUE (post_key)
+);
 CREATE TABLE processing_jobs (
 	id VARCHAR(36) NOT NULL, 
 	video_id VARCHAR(36) NOT NULL, 
@@ -568,18 +595,18 @@ CREATE TABLE "publishing_handoffs" (
 	created_at DATETIME NOT NULL, 
 	withdrawn_at DATETIME,
 	PRIMARY KEY (id), 
-	CONSTRAINT uq_publishing_handoff_review UNIQUE (review_decision_id),
-	CONSTRAINT uq_publishing_handoff_approval_event UNIQUE (approval_event_id),
-	CONSTRAINT ck_publishing_handoff_timestamp_order CHECK (created_at >= approved_at),
-	CONSTRAINT ck_publishing_handoff_approval_origin CHECK (approval_origin IN ('human', 'automation')),
 	CONSTRAINT ck_publishing_handoff_lifecycle_version CHECK (lifecycle_version >= 2),
+	CONSTRAINT uq_publishing_handoff_review UNIQUE (review_decision_id),
+	CONSTRAINT ck_publishing_handoff_timestamp_order CHECK (created_at >= approved_at),
+	CONSTRAINT uq_publishing_handoff_approval_event UNIQUE (approval_event_id),
+	CONSTRAINT ck_publishing_handoff_approval_origin CHECK (approval_origin IN ('human', 'automation')),
 	FOREIGN KEY(score_id) REFERENCES clip_scores (id) ON DELETE RESTRICT,
-	FOREIGN KEY(review_decision_id) REFERENCES review_decisions (id) ON DELETE RESTRICT,
 	FOREIGN KEY(approval_event_id) REFERENCES autopilot_events (id) ON DELETE RESTRICT,
-	FOREIGN KEY(clip_asset_id) REFERENCES clip_assets (id) ON DELETE RESTRICT,
+	FOREIGN KEY(review_decision_id) REFERENCES review_decisions (id) ON DELETE RESTRICT,
 	FOREIGN KEY(policy_id) REFERENCES autopilot_policies (id) ON DELETE RESTRICT,
+	FOREIGN KEY(clip_autopilot_id) REFERENCES clip_autopilots (id) ON DELETE RESTRICT,
 	FOREIGN KEY(workspace_id) REFERENCES workspaces (id) ON DELETE RESTRICT,
-	FOREIGN KEY(clip_autopilot_id) REFERENCES clip_autopilots (id) ON DELETE RESTRICT
+	FOREIGN KEY(clip_asset_id) REFERENCES clip_assets (id) ON DELETE RESTRICT
 );
 CREATE TABLE quarantined_clips (
 	id VARCHAR(36) NOT NULL, 

@@ -27,6 +27,8 @@ CREATE INDEX ix_clip_scores_policy_id ON clip_scores (policy_id);
 CREATE INDEX ix_content_rights_video_created ON content_rights_evidence (video_id, created_at);
 CREATE INDEX ix_content_rights_workspace_video ON content_rights_evidence (workspace_id, video_id);
 CREATE INDEX ix_destination_connections_workspace_id ON destination_connections (workspace_id);
+CREATE INDEX ix_edit_lineage_parent_id ON edit_lineage (parent_id);
+CREATE INDEX ix_edit_lineage_root_id ON edit_lineage (root_id);
 CREATE INDEX ix_export_plans_destination_id ON export_plans (destination_id);
 CREATE INDEX ix_metric_snapshots_clip_asset_id ON metric_snapshots (clip_asset_id);
 CREATE INDEX ix_metric_snapshots_destination_id ON metric_snapshots (destination_id);
@@ -38,6 +40,7 @@ CREATE INDEX ix_panel_sessions_clip_asset_id ON panel_sessions (clip_asset_id);
 CREATE INDEX ix_panel_sessions_created_at ON panel_sessions (created_at);
 CREATE INDEX ix_panel_sessions_workspace_id ON panel_sessions (workspace_id);
 CREATE INDEX ix_panel_votes_session_id ON panel_votes (session_id);
+CREATE INDEX ix_plan_decisions_plan_id ON plan_decisions (plan_id);
 CREATE INDEX ix_processing_jobs_created_at ON processing_jobs (created_at);
 CREATE INDEX ix_processing_jobs_status ON processing_jobs (status);
 CREATE INDEX ix_processing_jobs_video_id ON processing_jobs (video_id);
@@ -416,6 +419,18 @@ CREATE TABLE destinations (
 	CONSTRAINT ck_destination_spacing CHECK (spacing_minutes BETWEEN 1 AND 1440), 
 	FOREIGN KEY(workspace_id) REFERENCES workspaces (id)
 );
+CREATE TABLE edit_lineage (
+	clip_id VARCHAR(36) NOT NULL,
+	parent_id VARCHAR(36) NOT NULL,
+	root_id VARCHAR(36) NOT NULL,
+	request_key VARCHAR(64) NOT NULL,
+	settings JSON NOT NULL,
+	PRIMARY KEY (clip_id),
+	FOREIGN KEY(clip_id) REFERENCES clip_assets (id),
+	FOREIGN KEY(parent_id) REFERENCES clip_assets (id),
+	FOREIGN KEY(root_id) REFERENCES clip_assets (id),
+	UNIQUE (request_key)
+);
 CREATE TABLE export_plans (
 	id VARCHAR(36) NOT NULL, 
 	destination_id VARCHAR(36) NOT NULL, 
@@ -529,6 +544,18 @@ CREATE TABLE panel_votes (
 	CONSTRAINT ck_panel_vote_choice CHECK (vote IN ('nominate','pass')), 
 	CONSTRAINT ck_panel_vote_score CHECK (score >= 0 AND score <= 100), 
 	FOREIGN KEY(session_id) REFERENCES panel_sessions (id) ON DELETE CASCADE
+);
+CREATE TABLE plan_decisions (
+	id INTEGER NOT NULL,
+	plan_id VARCHAR(36) NOT NULL,
+	state VARCHAR(32) NOT NULL,
+	recorded_at DATETIME NOT NULL,
+	reason TEXT NOT NULL,
+	snapshot JSON NOT NULL,
+	post_key VARCHAR(512),
+	PRIMARY KEY (id),
+	FOREIGN KEY(plan_id) REFERENCES export_plans (id),
+	UNIQUE (post_key)
 );
 CREATE TABLE processing_jobs (
 	id VARCHAR(36) NOT NULL, 

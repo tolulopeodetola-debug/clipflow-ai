@@ -68,7 +68,8 @@ def _env_present(name: str) -> bool:
 
 
 def live_publishing_enabled() -> bool:
-    return os.getenv("CLIPFLOW_LIVE_PUBLISHING_ENABLED", "0").strip() == "1"
+    return (os.getenv("GLOBAL_DRY_RUN", "").strip().lower() in {"", "false", "0", "off"}
+            and os.getenv("CLIPFLOW_LIVE_PUBLISHING_ENABLED", "0").strip() == "1")
 
 
 def credentials_status() -> dict:
@@ -293,35 +294,39 @@ def dispatch_plan(
     workspace: str,
     plan_id: str,
     *,
-    privacy: str = "private",
-    made_for_kids: bool = False,
-    synthetic_media: bool = False,
-    public_media_url: str | None = None,
+    expected_decision_id: int | None = None,
     http=None,
     store=None,
-    allow_live_override: bool = False,
 ) -> dict:
     """Guarded single-plan submission through delivery_journal & platform adapter."""
-    if not allow_live_override and not live_publishing_enabled():
+    if not live_publishing_enabled():
         raise DeliveryBlocked(
-            "Live publishing is disabled. Set CLIPFLOW_LIVE_PUBLISHING_ENABLED=1 to authorize remote dispatch."
+            "Live publishing is disabled. Check dry-run mode and the publishing switch."
         )
 
     with factory() as db:
         plan, destination, handoff, conn = _build_plan_context(db, workspace, plan_id)
+        from app.services.plan_decisions import approved_snapshot
+        decision_id, frozen = approved_snapshot(db, workspace, plan, expected_decision_id)
+
+        def authorized(locked, current):
+            # The claim holds the write lock. Do not accept revoked or superseded consent.
+            return (live_publishing_enabled() and current.id == plan_id and
+                    approved_snapshot(locked, workspace, current, decision_id)[1] == frozen)
+
         platform = destination.platform
         external_id = conn.external_account_id
         handle = destination.handle
 
         if platform == "YouTube Shorts":
-            approved = prepare_youtube(db, workspace, plan, privacy, made_for_kids, synthetic_media)
+            approved = prepare_youtube(db, workspace, plan, **frozen["settings"])
             binding = YouTubeBinding(workspace, destination.id, external_id, handle)
             if http is not None:
                 adapter = YouTubeAdapter(YouTubeAccount(binding, http, store or yt_keychain()), approved)
-                return submit(factory, workspace, plan.id, adapter, lambda _db, p: p.id == plan.id)
+                return submit(factory, workspace, plan.id, adapter, authorized)
             with yt_client() as transport:
                 adapter = YouTubeAdapter(YouTubeAccount(binding, transport, store or yt_keychain()), approved)
-                return submit(factory, workspace, plan.id, adapter, lambda _db, p: p.id == plan.id)
+                return submit(factory, workspace, plan.id, adapter, authorized)
 
         path = validate_handoff(db, workspace, handoff, plan.planned_at.replace(tzinfo=timezone.utc))
         clip = db.get(ClipAsset, handoff.clip_asset_id)
@@ -337,23 +342,23 @@ def dispatch_plan(
                 path=path,
                 digest=digest,
                 caption=caption,
-                public_media_url=_resolve_media_url(public_media_url, clip.id),
+                public_media_url=_resolve_media_url(None, clip.id),
             )
             client = http or httpx.Client(timeout=30)
             try:
                 adapter = MetaAdapter(MetaAccount(binding, client, store or meta_keychain()), upload)
-                return submit(factory, workspace, plan.id, adapter, lambda _db, p: p.id == plan.id)
+                return submit(factory, workspace, plan.id, adapter, authorized)
             finally:
                 if http is None:
                     client.close()
 
         # X
         binding = XBinding(workspace, destination.id, external_id, handle)
-        upload = XUpload(plan=plan.id, handoff=handoff.id, path=path, digest=digest, text=caption[:280])
+        upload = XUpload(plan=plan.id, handoff=handoff.id, path=path, digest=digest, text=caption)
         client = http or httpx.Client(timeout=30)
         try:
             adapter = XAdapter(XAccount(binding, client, store or x_keychain()), upload)
-            return submit(factory, workspace, plan.id, adapter, lambda _db, p: p.id == plan.id)
+            return submit(factory, workspace, plan.id, adapter, authorized)
         finally:
             if http is None:
                 client.close()

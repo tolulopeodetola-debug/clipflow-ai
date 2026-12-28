@@ -375,7 +375,7 @@ export default function Discovery() {
     </section>
     <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900 p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-semibold">Local upload replenishment</h2>
+        <h2 id="refill" className="scroll-mt-24 font-semibold">Local upload replenishment</h2>
         <div className="flex flex-wrap gap-2">
           <button
             disabled={trigger.isPending || !data}
@@ -403,7 +403,8 @@ export default function Discovery() {
       </p>}
       {result.error ? <p role="alert">{result.error.message}</p> : !data ? <p>Checking local uploads…</p> : <>
         {data.blockers.length > 0 ? (
-          <p className="text-sm text-amber-300">Automatic refill blocked · {data.blockers.map(formatStatus).join(" · ")}</p>
+          <p className="text-sm text-amber-300">Automatic refill blocked · {data.blockers.map(reason=>reason==="owner_report_unverified"?"Manual publication awaiting independent verification":formatStatus(reason)).join(" · ")}
+            {data.blockers.includes("owner_report_unverified") && <Link className="mt-2 block underline" href="/schedule#plans">Check the reported link and plan history. No automatic retry. →</Link>}</p>
         ) : (
           <p className="text-sm text-emerald-300">Idle conditions satisfied · {data.candidates.length} eligible source(s) ready.</p>
         )}

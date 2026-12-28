@@ -39,6 +39,14 @@ export function formatStatus(status: string): string {
 }
 
 const handoffMessages: Record<string, string> = {
+  plan_suspended: "Delivery is suspended. Resolve this plan in Schedule.",
+  plan_overdue: "This plan is past due. Check the destination before exporting.",
+  plan_automatic: "Automatic delivery is approved. Check delivery before exporting manually.",
+  plan_awaiting_approval: "Publishing approval is pending. Return to manual export in Schedule to download.",
+  plan_reported_posted: "Already reported as posted. Avoid reposting.",
+  delivery_history: "A submission was recorded. Check the delivery history.",
+  plan_revalidation_failed: "Recheck this plan’s permissions, review and source in Schedule.",
+  choose_destination: "Choose the destination in Schedule to download this clip.",
   documented_source_permission_required: "The import confirmation needs supporting evidence.",
   authorization_evidence_missing: "Add proof of permission for this source.",
   authorization_expired: "Source permission has expired.",

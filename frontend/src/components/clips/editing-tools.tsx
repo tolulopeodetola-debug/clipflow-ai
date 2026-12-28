@@ -1,6 +1,8 @@
 "use client";
 
+import {captionGroups} from "./caption-groups";
 import Image from "next/image";
+import { Scissors, X, ZoomIn, ZoomOut } from "lucide-react";
 import { getActiveProfileSlug, profileUrl } from "@/lib/profile-store";
 import { CLIP_API } from "./clip-api";
 import { updateClipMetadata } from "./clip-management-api";
@@ -11,7 +13,8 @@ import { apiRequest } from "@/lib/api/client";
 import { type Clip, getPreviewUrl, posterUrl } from "./clip-api";
 
 type Cue = {index:number; start:string; end:string; text:string};
-type Track = {waveform:number[];versions:{version:number;clip_id:string;status:string;duration:number;quality:string}[];editable:boolean; version:number; events:Cue[]; candidate_start:number; candidate_end:number};
+type Track = {waveform:number[];quiet:{start:number;end:number}[];
+  uncertain_words:{start:number;text:string;probability:number}[]|null;versions:{version:number;clip_id:string;status:string;duration:number;quality:string}[];editable:boolean; version:number; events:Cue[]; candidate_start:number; candidate_end:number};
 type Edit = {text:string; start_cs:number; end_cs:number};
 const field = "min-w-0 rounded-md border border-white/15 bg-zinc-950 px-2 py-1.5";
 const button = "rounded-lg border border-white/15 px-3 py-2 text-indigo-200 hover:bg-white/5 disabled:opacity-50";
@@ -26,12 +29,36 @@ export function EditingTools({clip}:{clip:Clip}) {
   const [open,setOpen] = useState(false);
   const track = useQuery({queryKey:["caption-track",clip.clip_id,clip.version],enabled:open,retry:false,
     queryFn:({signal})=>apiRequest<Track>("/clips/"+clip.clip_id+"/captions",{signal})});
-  return <details className="space-y-3 rounded-xl border border-white/10 p-3" onToggle={e=>setOpen(e.currentTarget.open)}>
-    <summary>Caption timeline and framing · v{clip.version}</summary>
-    {track.error ? <p role="alert">{track.error.message}</p> : !track.data ? <p>Reading captions…</p> :
-      <><Versions clip={clip} track={track.data}/>{!track.data.editable ? <p>This version is queued. Manage the handoff in Schedule first.</p> :
-      <Timeline clip={clip} track={track.data}/>}</>}
-  </details>;
+  const modal=useRef<HTMLDialogElement>(null);
+  const [busy,setBusy]=useState(false);
+  return <>
+    <button className="flex w-full items-center gap-3 rounded-xl border border-indigo-400/30 bg-indigo-400/10 p-3 text-left text-indigo-100 hover:bg-indigo-400/20"
+      onClick={()=>{
+        (document.getElementById("player-"+clip.clip_id) as HTMLVideoElement|null)?.pause();
+        setOpen(true);modal.current?.showModal();
+      }}>
+      <Scissors size={17}/><span className="flex-1 font-medium">Caption timeline and framing</span><span className="text-xs">Edit v{clip.version} →</span>
+    </button>
+    <dialog ref={modal} aria-label="Clip editor" className="studio bg-[#0c0c12] text-zinc-100"
+      onClose={()=>setOpen(false)} onCancel={e=>{if(busy)e.preventDefault()}}
+      onKeyDown={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()}>
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="flex items-center gap-3 border-b border-white/10 px-4 py-2 sm:px-6">
+          <Scissors className="shrink-0 text-indigo-300" size={18}/>
+          <strong className="shrink-0">Clip editor</strong>
+          <span className="min-w-0 flex-1 truncate text-zinc-400">{clip.title}</span>
+          <span className="text-xs text-indigo-200">v{clip.version}</span>
+          <button aria-label="Close editor" className={button} disabled={busy} onClick={()=>modal.current?.close()}><X size={18}/></button>
+        </div>
+        {open && (track.error ? <p className="m-6" role="alert">{track.error.message}</p> :
+          !track.data ? <p className="m-6" role="status">Reading captions and audio…</p> :
+          !track.data.editable ? <div className="space-y-4 overflow-auto p-5">
+            <p>This version is queued. Manage the handoff in <Link className="underline" href="/schedule#plans">Schedule</Link> first.</p>
+            <Versions clip={clip} track={track.data}/></div> :
+          <Timeline clip={clip} track={track.data} busy={setBusy}/>)}
+      </div>
+    </dialog>
+  </>;
 }
 
 type Draft = {edits:Record<number,Edit>;start:number;end:number;frame:string;center:number;normalize:boolean};
@@ -74,14 +101,18 @@ function DraftFrame({body,id}:{body:string;id:string}){
     queryKey:["draft-frame",id,settled], enabled:!!settled && settled===body,retry:false,gcTime:0,refetchOnWindowFocus:false,
     queryFn:({signal})=>apiRequest<{image:string;offset:number}>("/clips/"+id+"/caption-preview",{signal,method:"POST",body:settled}),
   });
-  return <div className="rounded-xl bg-black p-2 text-center text-xs text-zinc-300">
+  return <div className="flex h-full flex-col items-center justify-center bg-black p-2 text-center text-xs text-zinc-300">
     {settled!==body || frame.isPending ? "Preparing preview…" : frame.error ? <span role="alert">{frame.error.message}</span> :
       <><Image alt="Draft frame with edited captions" unoptimized src={"data:image/jpeg;base64,"+frame.data.image}
-        width={360} height={640} className="mx-auto mb-1 max-h-[40dvh] w-auto"/>Draft frame · {frame.data.offset.toFixed(2)}s after trim</>}
+        width={360} height={640} className="mx-auto mb-1 min-h-0 max-h-full w-auto object-contain"/>Draft frame · {frame.data.offset.toFixed(2)}s after trim</>}
   </div>;
 }
 
-function Timeline({clip,track}:{clip:Clip;track:Track}) {
+function Timeline({clip,track,busy}:{clip:Clip;track:Track;busy:(value:boolean)=>void}) {
+  const player=useRef<HTMLVideoElement>(null);
+  const scroller=useRef<HTMLDivElement>(null);
+  const [zoom,zoomTo]=useState(1);
+  const [playTrim,setPlayTrim]=useState(false);
   const end=Math.round(100*(track.candidate_end-track.candidate_start));
   const key="clipflow:edit:1:"+getActiveProfileSlug()+":"+clip.clip_id+":"+track.version;
   const initial:Draft={edits:{},start:0,end,frame:"blur_fill",center:50,normalize:false};
@@ -110,7 +141,13 @@ function Timeline({clip,track}:{clip:Clip;track:Track}) {
   }
   function update(part:Partial<Edit>){
     seekTo(undefined);
-    change({edits:{...edits,[index]:{...value,...part}}});
+    const next={...edits,[index]:{...value,...part}};
+    if(part.text!==undefined && phrase){
+      for(let i=phrase.first;i<=phrase.last;i++){
+        next[i]={...cues[i],text:part.text};
+      }
+    }
+    change({edits:next});
   }
   const body={edits:changed,expected_version:track.version,trim_start_cs:draft.start,trim_end_cs:draft.end,
     framing_mode:draft.frame==="manual"?"smart_crop":draft.frame,crop_center:draft.frame==="manual"?draft.center/100:null,
@@ -118,6 +155,7 @@ function Timeline({clip,track}:{clip:Clip;track:Track}) {
   const render=useMutation({
     mutationFn:()=>apiRequest<{clip_id:string;version:number;quality_status:string}>("/clips/"+clip.clip_id+"/captions",{
       method:"PUT",body:JSON.stringify(body)}),
+    onMutate:()=>busy(true),onSettled:()=>busy(false),
     onSuccess:async(result)=>{
       if(result.quality_status!=="failed")saveLocal(key,null);
       await Promise.all(["clips","clip-library","ops-health","profiles","caption-track"].map(k=>cache.invalidateQueries({queryKey:[k]})));
@@ -125,20 +163,74 @@ function Timeline({clip,track}:{clip:Clip;track:Track}) {
     retry:false,
   });
   const at=position ?? Math.min(draft.end-1,Math.max(draft.start,value?.start_cs ?? 0));
-  function jump(cs:number) {
-    const player=document.getElementById("player-"+clip.clip_id) as HTMLVideoElement|null;
-    if(player){player.currentTime=cs/100;void player.play().catch(()=>{});}
+  const cues=track.events.map((cue,i)=>edits[i]??original(cue));
+  const phrases=captionGroups(cues);
+  const phrase=phrases.find(g=>g.first<=index && index<=g.last);
+  const fast=phrases.filter(g=>g.fast).map(g=>g.first);
+  const silent=track.quiet ?? [];
+  const leading=silent.find(g=>g.start===0);
+  const trailing=silent.find(g=>g.end>=end-8);
+  const suggestedIn=leading?Math.max(0,leading.end-15):0;
+  const suggestedOut=trailing?Math.min(end,trailing.start+15):end;
+  function center(cs:number,scale=zoom){
+    const view=scroller.current;
+    if(view)view.scrollLeft=view.clientWidth*(scale*cs/end-.5);
+  }
+  function jump(cs:number,play=true){
+    const v=player.current;
+    if(!v || !Number.isFinite(cs))return;
+    setPlayTrim(false);
+    v.pause();v.currentTime=cs/100;seekTo(cs);
+    if(play){show(false);void v.play().catch(()=>{})}
   }
   function seek(i:number) {
     setIndex(i);saveLocal(key+":cue",i);
-    seekTo(undefined);
-    jump((edits[i]??original(track.events[i])).start_cs);
+    const start=cues[i].start_cs;
+    jump(start);center(start);
   }
-  return <form className="space-y-3" onSubmit={e=>{
-    e.preventDefault();
-    if(window.confirm("Render this as a separate version for fresh review?"))render.mutate();
+  function reviewPoint(cs:number){
+    const i=cues.findIndex(c=>c.start_cs<=cs && cs<c.end_cs);
+    if(i>=0){setIndex(i);saveLocal(key+":cue",i)}
+    center(cs);jump(cs);
+  }
+  function resize(scale:number){
+    zoomTo(scale);requestAnimationFrame(()=>center(at,scale));
+  }
+  return <div className="studio-layout" tabIndex={0} onKeyDown={event=>{
+    if(render.isPending || event.altKey || event.metaKey || event.ctrlKey ||
+      (event.target as HTMLElement).closest("input,textarea,select,video,[contenteditable]"))return;
+    if(event.key==="ArrowLeft" || event.key==="ArrowRight"){
+      event.preventDefault();
+      const next=index+(event.key==="ArrowLeft"?-1:1);
+      if(cues[next])seek(next);
+    }
+    if(event.key.toLowerCase()==="k" && player.current){
+      event.preventDefault();show(false);
+      if(player.current.paused)void player.current.play().catch(()=>{});else player.current.pause();
+    }
   }}>
-    <p className="text-xs leading-5 text-zinc-400">Playback uses the original. Enable the draft frame to see changes before rendering.</p>
+    <div className="studio-monitor">
+      <video ref={player} src={getPreviewUrl(clip)} poster={posterUrl(clip)} controls playsInline preload="metadata"
+        aria-label="Edit preview" className="h-full w-full object-contain" hidden={showFrame && !invalid}
+        onLoadedMetadata={e=>{e.currentTarget.currentTime=at/100}}
+        onSeeked={e=>{if(e.currentTarget.paused && !showFrame)seekTo(Math.min(end,Math.round(e.currentTarget.currentTime*100)))}}
+        onTimeUpdate={e=>{
+          const v=e.currentTarget;
+          if(showFrame || v.paused)return;
+          const cs=Math.round(v.currentTime*100);
+          if(playTrim && cs>=draft.end){v.pause();v.currentTime=draft.end/100;seekTo(draft.end);setPlayTrim(false);return}
+          seekTo(Math.min(end,cs));
+        }}/>
+      {showFrame && !invalid && <DraftFrame id={clip.clip_id} body={JSON.stringify({...body,preview_cs:at})}/>}
+    </div>
+    <form className="studio-panel space-y-4" onSubmit={e=>{
+      e.preventDefault();
+      if(window.confirm("Render this as a separate version for fresh review?"))render.mutate();
+    }}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <label className="text-sm text-indigo-200"><input type="checkbox" checked={showFrame} onChange={e=>{player.current?.pause();show(e.target.checked)}}/> Show draft frame</label>
+      <span className="text-xs text-zinc-400">{showFrame && !invalid?"Edited still":"Original playback"} · {(at/100).toFixed(2)}s</span>
+    </div>
     <fieldset disabled={render.isPending || (render.isSuccess && render.data.quality_status!=="failed")} className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <button type="button" className={button} disabled={!undo.length} onClick={()=>{setRedo([...redo,draft]);save(undo.at(-1)!);setUndo(undo.slice(0,-1))}}>Undo</button>
@@ -146,30 +238,68 @@ function Timeline({clip,track}:{clip:Clip;track:Track}) {
         <button type="button" className="text-zinc-300" onClick={()=>{if(window.confirm("Discard this draft?")){change(initial);saveLocal(key,null);seekTo(undefined)}}}>Reset draft</button>
         <span className={saved?"text-zinc-400":"text-amber-200"}>{saved?"Drafts save on this device":"Storage unavailable. Keep this clip open."}</span>
       </div>
-      <label className="block text-xs">Source position · {(at/100).toFixed(2)}s
-        {!!track.waveform.length && <div className="relative mt-2 flex h-12 items-center overflow-hidden rounded-md bg-zinc-950">
-          {track.waveform.map((v,i)=><span key={i} className={"min-h-px flex-1 "+(i*end/160>=draft.start && i*end/160<draft.end?"bg-teal-400":"bg-zinc-700")} style={{height:100*v+"%"}}/>)}
-          <span className="absolute inset-y-0 w-px bg-white" style={{left:100*at/end+"%"}}/>
-        </div>}
-        <input type="range" aria-label="Source position" className="w-full accent-indigo-400" min={0} max={end} value={at}
-          onChange={e=>{seekTo(e.target.valueAsNumber);jump(e.target.valueAsNumber)}}/>
-      </label>
+      <div className="space-y-2 rounded-xl border border-white/10 bg-black/30 p-3">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <strong className="text-sm">Timeline</strong>
+          <div className="flex items-center gap-2">
+            <button type="button" aria-label="Zoom out" className={button} disabled={zoom===1} onClick={()=>resize(zoom/2)}><ZoomOut size={14}/></button>
+            <span className="w-5 text-center">{zoom}×</span>
+            <button type="button" aria-label="Zoom in" className={button} disabled={zoom===8} onClick={()=>resize(zoom*2)}><ZoomIn size={14}/></button>
+          </div>
+        </div>
+        <div className="overflow-x-auto pb-1" ref={scroller}>
+          <div className="relative space-y-1" style={{width:100*zoom+"%"}}>
+            <div className="flex justify-between text-[10px] tabular-nums text-zinc-400">
+              {Array.from({length:zoom*4+1},(_,i)=><span key={i}>{(end*i/(zoom*400)).toFixed(1)}s</span>)}
+            </div>
+            <div className="relative flex h-12 items-center overflow-hidden rounded-md bg-zinc-900">
+              {track.waveform.map((v,i)=><span key={i} className={"min-h-px flex-1 "+(i*end/160>=draft.start && i*end/160<draft.end?"bg-teal-400":"bg-zinc-700")} style={{height:100*v+"%"}}/>)}
+              <input type="range" aria-label="Source position" className="absolute inset-0 h-full w-full cursor-crosshair opacity-0 focus-visible:opacity-70" min={0} max={end} value={at}
+                onChange={e=>jump(e.target.valueAsNumber,false)}/>
+            </div>
+            <div className="relative h-8 overflow-hidden rounded-md bg-zinc-950" aria-label="Caption timeline">
+              {cues.map((v,i)=><button type="button" title={v.text} key={i} onClick={()=>seek(i)} aria-label={"Play cue "+(i+1)}
+                style={{left:v.start_cs/end*100+"%",width:Math.max(.15,(v.end_cs-v.start_cs)/end*100)+"%"}}
+                className={"absolute inset-y-0 border-r border-black "+(index===i?"z-10 bg-indigo-400":edits[i]?"bg-teal-700":"bg-zinc-600 hover:bg-zinc-400")}/>)}
+            </div>
+            <div className="pointer-events-none absolute inset-y-5 z-10 w-px bg-white" style={{left:100*at/end+"%"}}/>
+            <div className="relative h-7">
+              <div className="absolute inset-y-2 rounded bg-indigo-500/40" style={{left:100*draft.start/end+"%",width:100*(draft.end-draft.start)/end+"%"}}/>
+              {(["start","end"] as const).map(k=><input key={k} className="studio-trim" type="range" aria-label={k==="start"?"Trim start":"Trim end"}
+                min={0} max={end} value={draft[k]} disabled={end<100} onChange={e=>{
+                  const t=e.target.valueAsNumber;
+                  const cs=k==="start"?Math.min(t,draft.end-100):Math.max(draft.start+100,t);
+                  change({[k]:cs});jump(cs,false)
+                }}/>)}
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs tabular-nums text-zinc-300">Keep {((draft.end-draft.start)/100).toFixed(2)}s</span>
+          <button type="button" className={button+" text-xs"} onClick={()=>{jump(draft.start);setPlayTrim(true)}}>Play selection</button>
+        </div>
+      </div>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <button type="button" className={button} disabled={at>draft.end-100} onClick={()=>change({start:at})}>Set in</button>
         <button type="button" className={button} disabled={at<draft.start+100} onClick={()=>change({end:at})}>Set out</button>
         <span>{(draft.start/100).toFixed(2)} – {(draft.end/100).toFixed(2)}s</span>
         <button type="button" onClick={()=>change({start:0,end})}>Full clip</button>
       </div>
-      <label className="block"><input type="checkbox" checked={showFrame} onChange={e=>show(e.target.checked)}/> Show draft frame</label>
-      {showFrame && !invalid && <DraftFrame id={clip.clip_id} body={JSON.stringify({...body,preview_cs:at})}/>}
+      {silent.length>0 && <details className="space-y-2 rounded-lg border border-white/10 p-3 text-xs">
+        <summary>Quiet sections · {silent.length}</summary>
+        <p className="text-zinc-400">Listen before trimming. These sections have low audio levels for at least 0.6s.</p>
+        {suggestedOut-suggestedIn>=100 && (leading || trailing) &&
+          <button type="button" className={button} onClick={()=>{change({start:suggestedIn,end:suggestedOut});jump(suggestedIn,false)}}>Trim quiet edges</button>}
+        <div className="flex max-h-28 flex-wrap gap-2 overflow-auto">{silent.map(g=>
+          <button type="button" key={g.start} className={button} onClick={()=>reviewPoint(Math.max(0,g.start-20))}>{g.start/100} – {g.end/100}s</button>)}</div>
+      </details>}
       {current && <>
-        <div className="relative h-8 overflow-hidden rounded-md bg-zinc-950" aria-label="Caption timeline">
-          {track.events.map((cue,i)=>{
-            const v=edits[i] ?? original(cue);
-            return <button type="button" title={v.text} key={i} onClick={()=>seek(i)} aria-label={"Play cue "+(i+1)}
-              style={{left:v.start_cs/end*100+"%",width:Math.max(.3,(v.end_cs-v.start_cs)/end*100)+"%"}}
-              className={"absolute inset-y-1 border-r border-black "+(index===i?"z-10 bg-indigo-400":edits[i]?"bg-teal-700":"bg-zinc-600 hover:bg-zinc-400")}/>;
-          })}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
+          <strong>Captions · {index+1} / {cues.length}</strong>
+          <div className="flex gap-2 text-xs">
+            <button type="button" disabled={!index} className={button} onClick={()=>seek(index-1)}>Previous cue</button>
+            <button type="button" disabled={index===cues.length-1} className={button} onClick={()=>seek(index+1)}>Next cue</button>
+          </div>
         </div>
         <div className="flex gap-2">
           <select aria-label="Caption cue" className={field+" flex-1"} value={index} onChange={e=>seek(Number(e.target.value))}>
@@ -182,12 +312,28 @@ function Timeline({clip,track}:{clip:Clip;track:Track}) {
             <input className={field+" mt-1 w-full text-sm"} type="number" required min="0" max={end/100} step=".01"
               value={Number.isFinite(value[k])?value[k]/100:""} onChange={e=>update({[k]:Math.round(e.target.valueAsNumber*100)})}/>
           </label>)}</div>
+        {phrase && phrase.last>phrase.first && <p className="text-xs text-zinc-400">
+          Text changes apply to highlights {phrase.first+1}–{phrase.last+1}. Timing applies to cue {index+1}.
+        </p>}
         <textarea aria-label="Caption text" className={field+" w-full"} maxLength={300} required rows={2} value={value.text} onChange={e=>update({text:e.target.value})}/>
         {invalid ? <p role="alert" className="text-amber-300">Give each edited cue text and a valid range within the clip.</p> :
-          value.text.length*100/(value.end_cs-value.start_cs)>20 && <p className="text-amber-300">Fast caption · over 20 characters per second</p>}
-        <button type="button" className="text-xs text-indigo-200" onClick={()=>{const copy={...edits};delete copy[index];change({edits:copy})}}>Reset cue</button>
+          phrase?.fast && <p className="text-amber-300">Fast caption · over 20 characters per second</p>}
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          {!!fast.length && <button type="button" className="text-amber-200" onClick={()=>seek(fast.find(i=>i>index)??fast[0])}>Next fast caption · {fast.length}</button>}
+          {value.text.trim().replace(/\s+/g," ")!==value.text && <button type="button" onClick={()=>update({text:value.text.trim().replace(/\s+/g," ")})}>Clean spacing</button>}
+          <button type="button" className="text-xs text-indigo-200" onClick={()=>{const copy={...edits};
+            for(let i=phrase?.first??index;i<=(phrase?.last??index);i++)delete copy[i];
+            change({edits:copy})}}>Reset phrase</button>
+        </div>
+        {track.uncertain_words==null?<p className="text-xs text-zinc-400">Word confidence unavailable for this transcript.</p>:
+          <details className="space-y-2 text-xs">
+            <summary>Source words below 65% confidence · {track.uncertain_words.length}</summary>
+            <div className="flex max-h-32 flex-wrap gap-2 overflow-auto">
+              {track.uncertain_words.map((w,i)=><button key={i} type="button" className={button} onClick={()=>reviewPoint(w.start)}>{w.text} · {Math.round(w.probability*100)}%</button>)}
+            </div>
+          </details>}
       </>}
-      <label className="block">Framing
+      <label className="block border-t border-white/10 pt-3 font-medium">Framing
         <select className={field+" mt-1 block w-full"} name="frame" value={draft.frame} onChange={e=>change({frame:e.target.value})}>
           <option value="pad">Fit with bars</option><option value="blur_fill">Fit with blurred background</option>
           <option value="smart_crop">Follow speaker motion · blur if unavailable</option><option value="manual">Manual crop</option>
@@ -197,12 +343,14 @@ function Timeline({clip,track}:{clip:Clip;track:Track}) {
         <input type="range" min="0" max="100" className="block w-full accent-indigo-400" value={draft.center} onChange={e=>change({center:e.target.valueAsNumber})}/></label>}
       <label className="block"><input type="checkbox" name="normalize" checked={draft.normalize} onChange={e=>change({normalize:e.target.checked})}/> Normalize audio</label>
       {changed.length>500 && <p role="alert">Render up to 500 edited cues per version.</p>}
-      <button className={button} disabled={invalid || changed.length>500 || render.isPending}>{render.isPending?"Rendering locally…":"Render new version"}</button>
+      <button className="w-full rounded-lg bg-indigo-500 px-4 py-3 font-semibold text-white hover:bg-indigo-400 disabled:opacity-50" disabled={invalid || changed.length>500 || render.isPending}>{render.isPending?"Rendering locally…":"Render new version"}</button>
     </fieldset>
     {render.error && <p role="alert" className="text-red-300">{render.error.message}</p>}
     {render.data && (render.data.quality_status==="failed" ? <p role="alert">This version failed quality checks. The original is unchanged.</p> :
       <Link className="text-indigo-200 underline" href={"/reviews?clip="+render.data.clip_id}>Review version {render.data.version} →</Link>)}
-  </form>;
+    <Versions clip={clip} track={track}/>
+    <p className="text-xs text-zinc-400">← → Select cue · K Play or pause · Esc Close</p>
+  </form></div>;
 }
 
 export function ComparePlayers({clip,peer,close}:{clip:Clip;peer:{title:string;url:string};close:()=>void}) {

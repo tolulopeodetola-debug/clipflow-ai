@@ -47,6 +47,8 @@ type Plan = {
   status: string;
   latest_delivery?: DeliveryState | null;
   delivery_mode:string;
+  staged?: {media_sha256:string;issued_at:string;expires_at:string|null;needs_refresh:boolean}|null;
+  manual_blocker:string|null;
   decision_history:Decision[];
 };
 
@@ -220,16 +222,13 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
       .map(key=>client.invalidateQueries({queryKey:[key]}))),
   });
 
+  const refreshPlan = () => Promise.all(["ops-health","profiles","distribution","metrics","inventory","refill",
+    "clip-readiness","clips","clip-library"].map(key=>client.invalidateQueries({queryKey:[key]})));
   const write = useMutation({
     mutationFn: ({ path, body, method = "POST" }: { path: string; body?: object; method?: string }) =>
       apiRequest("/distribution/" + path, { method, ...(body ? { body: JSON.stringify(body) } : {}) }),
     onSuccess: () => setEdit(null),
-    onSettled: () => Promise.all([
-      client.invalidateQueries({ queryKey: ["ops-health"] }),
-      client.invalidateQueries({ queryKey: ["profiles"] }),
-      client.invalidateQueries({ queryKey: ["distribution"] }),
-      client.invalidateQueries({ queryKey: ["metrics"] }),
-    ]),
+    onSettled: refreshPlan,
   });
   const preview = useMutation({
     mutationFn: (body: object) =>
@@ -254,6 +253,8 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
       {!!ops.data?.overdue_exports && <Link href="#plans" className="text-amber-300">Check past-due exports ({ops.data.overdue_exports}) before retrying →</Link>}
       <Link href="#week" className="text-indigo-300">Open calendar →</Link>
     </div>}
+    {!accounts && !!data.plans.some(p=>p.delivery_mode==="reported_posted") &&
+      <Link className="block text-sm text-amber-300" href="#plans">Owner-reported posts need independent verification. Review history →</Link>}
     {write.error && <p role="alert" className="text-red-300">{write.error.message}</p>}
     {accounts ? <>
       {creds && (
@@ -573,7 +574,7 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
           {["TikTok", "X", "Threads"].includes(account.platform) && p.status === "planned" &&
             <PlatformPreflight key={p.updated_at} plan={p} platform={account.platform} />}
           {["Instagram Reels", "Threads"].includes(account.platform) && p.status === "planned" && !locked && handoff.rights_confirmed && (
-            <StageMediaControl planId={p.id} configured={Boolean(creds?.r2_s3_media_host_configured)} />
+            <StageMediaControl plan={p} enabled={!!creds?.live_publishing_enabled && !!creds.r2_s3_media_host_configured} />
           )}
 
           {p.status === "planned" && account.platform !== "TikTok" && account.connected && (
@@ -617,7 +618,7 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
                 View Live Post ↗
               </a>
             )}
-            {p.status === "planned" && !locked && !p.latest_delivery && p.delivery_mode!=="automatic" && handoff.rights_confirmed && <a href={profileUrl(appConfig.apiBaseUrl.replace(/\/$/, "") + "/distribution/plans/" + p.id + "/download")}>Download MP4</a>}
+            {!p.manual_blocker && !locked && handoff.rights_confirmed && <a href={profileUrl(appConfig.apiBaseUrl.replace(/\/$/, "") + "/distribution/plans/" + p.id + "/download")}>Download MP4</a>}
             <button disabled={locked || write.isPending || !handoff.rights_confirmed || !!p.latest_delivery} className="disabled:opacity-40" onClick={() => { preview.reset(); setProposal(localStamp(new Date(p.planned_at))); setEdit(p); requestAnimationFrame(()=>document.getElementById("slot-editor")?.scrollIntoView({block:"center"})); }}>Reschedule</button>
             {p.status === "planned" && !disposition(p) && !p.latest_delivery && <button disabled={locked || write.isPending} onClick={() => {
               if (window.confirm("Cancel this plan? The clip stays queued until you withdraw its handoff.")) write.mutate({ path: "plans/" + p.id + "/cancel", body: { expected_updated_at: p.updated_at } });
@@ -735,7 +736,7 @@ function DecisionPanel({plan,account,due,live,expired}:{expired:boolean;plan:Pla
   const decide=useMutation({
     mutationFn:(body:object)=>apiRequest(root+"/decisions",{method:"POST",body:JSON.stringify({
       expected_updated_at:plan.updated_at,...body})}),retry:false,
-    onSettled:()=>Promise.all(["distribution","profiles","ops-health","metrics"].map(key=>
+    onSettled:()=>Promise.all(["distribution","profiles","ops-health","metrics","inventory","refill","clips","clip-library","clip-readiness"].map(key=>
       client.invalidateQueries({queryKey:[key]}))),
   });
   const ready=prepare.data;
@@ -746,7 +747,7 @@ function DecisionPanel({plan,account,due,live,expired}:{expired:boolean;plan:Pla
       {recent?.post_url && <a className="text-indigo-200 underline" href={recent.post_url} target="_blank" rel="noopener noreferrer">Open reported post ↗</a>}
       {mode==="automatic" && !closed && <span className="text-xs text-amber-200">{expired?"Review the plan again before publishing.":recent?.expires_at && "Expires "+new Date(recent.expires_at).toLocaleString()+". Rescheduling clears approval."}</span>}
     </div>
-    {mode==="reported_posted" && <p className="text-zinc-400">Owner report only. Audience metrics require a provider receipt.</p>}
+    {mode==="reported_posted" && <p className="text-zinc-400">Recorded as posted. Automatic refill and cleanup protections remain until provider verification. Avoid reposting. <Link className="underline" href="/discovery#refill">See refill checks →</Link></p>}
     {due && !closed && <p className="rounded-lg border border-amber-400/25 bg-amber-400/5 p-3 text-amber-200">
       {uncertain?"Submission unresolved. Reconcile the provider receipt before any retry.":
        mode==="confirmed_unpublished"?"Destination checked. You can reschedule or close this plan.":
@@ -862,31 +863,23 @@ function PlatformPreflight({ plan, platform }: { plan: Plan; platform: string })
   </div>;
 }
 
-function StageMediaControl({ planId, configured }: { planId: string; configured: boolean }) {
-  const stage = useMutation({
-    mutationFn: () =>
-      apiRequest<{ media_url: string; url_mode: string; bytes: number }>(`/distribution/plans/${planId}/stage-media`, {
-        method: "POST",
-      }),
+function StageMediaControl({plan,enabled}:{plan:Plan;enabled:boolean}) {
+  const client=useQueryClient();
+  const stage=useMutation({
+    mutationFn:()=>apiRequest("/distribution/plans/"+plan.id+"/stage-media",{
+      method:"POST",body:JSON.stringify({confirm_upload:true,expected_updated_at:plan.updated_at})}),
+    retry:false,onSettled:()=>client.invalidateQueries({queryKey:["distribution"]}),
   });
-  return (
-    <div className="space-y-1.5 text-xs">
-      <button
-        disabled={stage.isPending || !configured}
-        onClick={() => stage.mutate()}
-        className="rounded-lg border border-zinc-700 px-3 py-1.5 text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
-        title={configured ? "Upload MP4 to configured R2/S3 bucket" : "Set CLIPFLOW_MEDIA_HOST_* env vars on backend"}
-      >
-        {stage.isPending ? "Staging MP4…" : configured ? "Stage HTTPS URL (R2/S3)" : "R2/S3 staging not configured"}
-      </button>
-      {stage.error && <p role="alert" className="text-red-300">{stage.error.message}</p>}
-      {stage.data && (
-        <p role="status" className="break-all text-emerald-300">
-          Staged ({formatStatus(stage.data.url_mode)}): {stage.data.media_url}
-        </p>
-      )}
-    </div>
-  );
+  const receipt=plan.staged;
+  return <div className="space-y-2 break-words text-xs text-zinc-300">
+    {receipt && <p className="break-all">{receipt.needs_refresh?"Refresh required":"Upload recorded"} · {receipt.media_sha256.slice(0,12)}
+      {" · "}{receipt.expires_at?"Expires "+new Date(receipt.expires_at).toLocaleString():"Public storage"}</p>}
+    {!enabled?<p>External upload disabled. Requires live mode and configured storage.</p>:
+      !plan.manual_blocker && <button className={button} disabled={stage.isPending} onClick={()=>{
+        if(window.confirm("Upload the nominated MP4 to external storage? This may incur fees and expose a public file."))stage.mutate()
+      }}>{stage.isPending?"Uploading…":receipt?"Stage again":"Upload to external storage"}</button>}
+    {stage.error && <p role="alert" className="text-red-300">{stage.error.message}</p>}
+  </div>;
 }
 
 function DeliveryTimeline({ planId }: { planId: string }) {

@@ -39,6 +39,7 @@ export function ReviewContext({clip, choose}: {clip: Clip; choose: (id: string) 
   const captions = diagnostics.data?.captions;
   const copies = clip.copies ?? [];
   return <div className="space-y-3 text-sm">
+    {clip.preview_url && <EditingTools clip={clip}/>}
     {clip.hook && <div className="border-l-2 border-indigo-400 pl-3 text-zinc-300">
       <p className="mb-1 text-xs text-indigo-300">Opening hook · Moment estimate {clip.engagement_score}/100</p>
       {clip.hook}
@@ -65,7 +66,7 @@ export function ReviewContext({clip, choose}: {clip: Clip; choose: (id: string) 
           <p>Final hook score · {diagnostics.data.hook_score == null ? "Unavailable" : diagnostics.data.hook_score+"/100"}</p>
           {captions?.lines ? <>
             <p>First three seconds · {captions.opening || "No opening captions"}</p>
-            <p>{captions.lines} cues · {captions.fast} above 20 characters/sec · {captions.invalid} timing issues</p>
+            <p>{captions.lines} phrases · {captions.fast} above 20 characters/sec · {captions.invalid} timing issues</p>
           </> : <p>Caption timing unavailable.</p>}
         </div>}
       <button className="block text-indigo-300" disabled={story.isPending} onClick={()=>story.mutate()}>
@@ -90,7 +91,6 @@ export function ReviewContext({clip, choose}: {clip: Clip; choose: (id: string) 
       </div>}
       <HookTest key={clip.clip_id} clip={clip}/>
     </details>
-    {clip.preview_url && <EditingTools clip={clip}/>}
     <button className="text-sm font-medium text-indigo-300" onClick={() => void comparison.refetch()} disabled={comparison.isFetching}>
       {comparison.isFetching ? "Comparing cuts…" : "Find overlapping or visually similar cuts"}
     </button>

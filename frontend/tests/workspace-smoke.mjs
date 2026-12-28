@@ -58,12 +58,23 @@ async function checkWorkspace() {
           if (width === 375) {
             await timeline.click();
             const original = await cue.inputValue();
+            const editor = page.getByRole("dialog",{name:"Clip editor"});
+            await editor.getByRole("button",{name:"Zoom in"}).click();
+            await editor.getByText("2×",{exact:true}).waitFor();
+            await editor.getByRole("button",{name:"Zoom out"}).click();
+            await editor.getByRole("slider",{name:"Trim start"}).press("ArrowRight");
+            assert.equal(await editor.getByLabel("Trim start").inputValue(),"1");
             await cue.fill("Local draft");
             await page.getByRole("button", {name:"Undo",exact:true}).click();
             assert.equal(await cue.inputValue(), original);
             await page.getByRole("button", {name:"Redo",exact:true}).click();
             assert.equal(await cue.inputValue(), "Local draft");
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+            await editor.getByRole("button",{name:"Render new version"}).scrollIntoViewIfNeeded();
+            const player=await editor.getByLabel("Edit preview").boundingBox();
+            assert.ok(player && player.y>=0 && player.height>100 && player.y+player.height<=850);
+            await page.keyboard.press("Escape");
+            await editor.waitFor({state:"hidden"});
           }
           await page.locator("#review-reason").fill("Draft for local test");
           await page.getByRole("button", {name: "Next clip",exact:true}).click();
@@ -82,6 +93,8 @@ async function checkWorkspace() {
           if (width === 375) {
             await timeline.click();
             assert.equal(await cue.inputValue(), "Local draft");
+            assert.equal(await page.getByLabel("Trim start").inputValue(),"1");
+            await page.getByRole("button",{name:"Close editor"}).click();
           }
           await page.locator("#review-reason").fill("");
           await page.locator("#review-reason").press("ArrowRight");

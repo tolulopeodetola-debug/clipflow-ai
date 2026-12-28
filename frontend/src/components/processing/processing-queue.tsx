@@ -366,7 +366,7 @@ export function ProcessingQueue() {
         )}
 
       <div className="space-y-4">
-        {filtered.map((job) => (
+        {filtered.filter(job=>job.status!=="completed").map((job) => (
           <JobCard
             key={job.job_id}
             job={job}
@@ -376,6 +376,12 @@ export function ProcessingQueue() {
             }
           />
         ))}
+        {filtered.some(job=>job.status==="completed") &&
+          <details key={filter} open={filter==="completed"} className="space-y-3 rounded-xl border border-white/10 p-4">
+            <summary className="cursor-pointer text-sm text-zinc-300">Completed jobs · {counts[2].value}</summary>
+            {filtered.filter(job=>job.status==="completed").map(job=>
+              <JobCard key={job.job_id} job={job} filename={filenames.get(job.video_id) ?? job.video_id}/>)}
+          </details>}
       </div>
 
     </div>

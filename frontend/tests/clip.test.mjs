@@ -30,3 +30,13 @@ test("clip and job display values", () => {
   assert.equal(formatBytes(1500000), "1.50 MB");
   assert.equal(formatStatus("pending_review"), "Pending Review");
 });
+
+import {captionGroups} from "../src/components/clips/caption-groups.ts";
+test("a highlighted phrase is measured across its whole visible duration",()=>{
+  const cue = {text:"This is a short line",start_cs:0,end_cs:40};
+  const groups = captionGroups([cue,{...cue,start_cs:40,end_cs:100},{...cue,start_cs:200,end_cs:240}]);
+  assert.deepEqual(groups.map(g=>[g.first,g.last,g.fast]),[[0,1,false],[2,2,true]]);
+});
+test("adjacent captions with different text stay distinct",()=>{
+  assert.equal(captionGroups([{text:"One",start_cs:0,end_cs:40},{text:"Two",start_cs:40,end_cs:80}]).length,2);
+});

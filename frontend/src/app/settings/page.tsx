@@ -110,7 +110,7 @@ export default function Settings() {
           "Originals": formatBytes(data.source_bytes),
           "Clips": formatBytes(data.clip_bytes),
           "Protected jobs": data.protected_jobs,
-          "Pending manual plans": data.manual_plans,
+          "Outstanding export plans": data.manual_plans,
         }).map(([label, value]) => <div key={label} className="rounded-lg bg-zinc-950 p-4">
           <dt className="text-sm text-zinc-400">{label}</dt><dd className="mt-1 font-semibold">{value}</dd>
         </div>)}</dl>

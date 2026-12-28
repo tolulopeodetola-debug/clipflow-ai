@@ -36,6 +36,7 @@ type Metrics = {
     advice:string[];
     patterns?: {tag:string;count:number;hint:string;active:boolean}[];
     outlook?: {platform:string;band:string;estimate:number;error:number;tests:number;samples:number}[];
+    judges?: {platform:string; model:string; persona_id:string; name:string; samples:number; correlation:number|null}[];
     panels?: {platform:string; samples:number; correlation:number|null}[];
   };
   delivery_states: Record<string, number>;
@@ -126,7 +127,13 @@ export default function Analytics() {
           {data.snapshot_count ?? 0} snapshots across {data.measured_posts ?? 0} verified posts
         </span>
       </div>
-      <dl className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+      {!data.measured_posts && <div className="space-y-2 rounded-lg border border-white/10 p-4 text-sm text-zinc-300">
+        <h3 className="font-medium text-white">How to unlock performance insights</h3>
+        <p>1. <Link href="/panel" className="text-indigo-200 underline">Run Test Crowd</Link> on the final render before submission.</p>
+        <p>2. <Link href="/schedule#plans" className="text-indigo-200 underline">Review delivery in Schedule</Link> and reconcile the provider receipt. An owner report alone cannot verify a post.</p>
+        <p>3. Record measured retention for that post. Five distinct matched videos on one platform are needed for a comparison.</p>
+      </div>}
+      {!!data.measured_posts && <dl className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         {Object.entries({
           "Total views": showMetric(data.views),
           "Total likes": showMetric(data.likes),
@@ -137,7 +144,7 @@ export default function Analytics() {
           <dt className="text-xs text-zinc-400">{label}</dt>
           <dd className="mt-1 text-lg font-semibold tabular-nums">{value}</dd>
         </div>)}
-      </dl>
+      </dl>}
       {(data.by_platform?.length > 0 || data.by_niche?.length > 0) && (
         <div className="grid gap-4 md:grid-cols-2">
           {data.by_platform?.length > 0 && <div className="space-y-2">
@@ -195,10 +202,17 @@ export default function Analytics() {
       {data.editorial.duration_groups.map(g=><p key={g.platform+g.band} className="text-sm">{g.platform} · {g.band} · {showMetric(g.retention,"%")} average retention · {g.measured} of {g.posts} measured</p>)}
       <div className="space-y-1 border-t border-white/10 pt-4 text-sm">
         <h3 className="font-semibold">Test Crowd scores and measured retention</h3>
-        <p className="text-zinc-400">Only tests before submission with the same video fingerprint count. Correlation needs at least five pairs on the same platform and variation in both measures.</p>
+        <p className="text-zinc-400">Only tests before submission with the same video fingerprint count. Correlation needs at least five distinct videos on the same platform and variation in both measures.</p>
         {data.editorial.panels?.length ? data.editorial.panels.map(item =>
           <p key={item.platform}>{item.platform} · {item.samples} pairs · Correlation {showMetric(item.correlation)}</p>) :
           <p className="text-zinc-400">No matching results yet.</p>}
+        {!!data.editorial.judges?.length && <details className="space-y-2 pt-2">
+          <summary>Compare individual reviewer roles</summary>
+          <p className="text-xs text-zinc-400">Roles using the same model can share biases. Correlation describes this sample only. It does not change automatic decisions.</p>
+          {data.editorial.judges.map(j=><div key={[j.platform,j.model,j.persona_id].join("/")} className="flex flex-wrap justify-between gap-2 border-t border-white/10 pt-2">
+            <span>{j.name} · {j.platform} · {j.model}</span><span>{j.samples} videos · {j.samples<5?(5-j.samples)+" more needed":j.correlation==null?"Insufficient variation":"r = "+j.correlation}</span>
+          </div>)}
+        </details>}
       </div>
       {platforms.map(platform=>{
         const measured=recent.filter(row=>row.platform===platform);

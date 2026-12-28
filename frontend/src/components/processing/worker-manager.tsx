@@ -11,7 +11,7 @@ type Report = {
   managed: Record<WorkerName, {status:string; slots:number; restarts:number; last_exit?:number|null}>;
   workers: {mode?:string; worker_name:string; status:string; stale:boolean}[];
   resources: {memory_used_pct:number|null; disk_free:number; load_one_minute:number; cpu_count:number};
-  running:number;
+  running:number;effective_slots:number;
   generation_paused:boolean;
 };
 const button = "rounded-lg border border-white/15 px-3 py-1.5 hover:bg-white/10 disabled:opacity-40";
@@ -48,7 +48,7 @@ export function WorkerManager({queued}: {queued:number}) {
       <span>Free disk · {formatBytes(r.disk_free)}</span><span>{d.running} running across profiles</span>
     </div>
     {d.managed.processing.status==="running" && <div className="space-y-1 text-sm">
-      <p>{Math.max(0,d.managed.processing.slots-d.running)} of {d.managed.processing.slots} processing slots available · one per active profile</p>
+      <p>{Math.max(0,d.effective_slots-d.running)} free · {d.effective_slots} effective of {d.managed.processing.slots} configured slots · one per profile</p>
       <progress aria-label="Occupied slots" max={d.managed.processing.slots} value={d.running} className="w-full accent-indigo-400"/>
     </div>}
     {(r.memory_used_pct!=null && r.memory_used_pct>=90 || r.disk_free<5*1024**3 || r.load_one_minute>r.cpu_count) &&

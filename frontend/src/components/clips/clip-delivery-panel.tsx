@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { handoffMessage } from "@/utils/format";
 import { canDownload } from "./download-policy";
 import { useQuery } from "@tanstack/react-query";
@@ -242,6 +243,8 @@ export function ClipDeliveryPanel({
 
           )}
 
+          {readiness.export_blockers?.some(k=>k.startsWith("plan_") || ["delivery_history","choose_destination"].includes(k)) &&
+            <Link className="text-sm text-indigo-300 underline" href="/schedule#plans">Inspect delivery decisions →</Link>}
           {readiness.export_blockers?.map(issue => <p key={issue} className="text-sm text-amber-300">{handoffMessage(issue)}</p>)}
           {readiness.warnings.length > 0 && (
 

@@ -5,6 +5,7 @@ import { ArrowRight, ChevronRight, RefreshCw, ShieldAlert, CalendarClock, Circle
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api/client";
 import { useClipStats, useVideos, useJobs, useOperations } from "@/hooks/use-dashboard";
+import { getPublishingReadyClips } from "@/components/clips/clip-delivery-api";
 import { getClips, posterUrl } from "@/components/clips/clip-api";
 import { formatDuration, formatBytes, formatStatus } from "@/utils/format";
 
@@ -23,19 +24,25 @@ export function Overview() {
     }), signal),
     refetchInterval: 15000,
   });
+  const exports = useQuery({
+    queryKey: ["clips", "export-ready"],
+    queryFn: ({signal}) => getPublishingReadyClips(1, 4, signal),
+    refetchInterval: 30000, retry: false,
+  });
+  const ready = exports.isError ? undefined : exports.data;
   const client = useQueryClient();
   const ack = useMutation({
     mutationFn: (id: string) => apiRequest(`/operations/alerts/${id}/acknowledge`, {method: "POST"}),
     onSettled: () => client.invalidateQueries({queryKey: ["ops-health"]}),
   });
-  const queries = [stats, videos, jobs, queue, ops];
+  const queries = [stats, videos, jobs, queue, ops, exports];
   const data = ops.isError ? undefined : ops.data;
   const clips = queue.data?.clips ?? [];
   const pending = queue.data?.total ?? data?.review_groups;
   const failed = jobs.data?.jobs.filter(job => ["failed","interrupted"].includes(job.status)).length;
   const counts = stats.data;
   const issues = [
-    {count: data?.overdue_exports, title: "Past-due exports", detail: "Check delivery before retrying", icon: CalendarClock, href: "/schedule"},
+    {count: data?.overdue_exports, title: "Past-due exports", detail: "Verify the outcome before retrying", icon: CalendarClock, href: "/schedule#plans"},
     {count: data?.permissions_to_verify, title: "Source permissions", detail: "Check missing or outdated evidence", icon: ShieldAlert, href: "/sources#permissions"},
     {count: failed, title: "Jobs to inspect", detail: "Check failures and interruptions", icon: ListRestart, href: "/processing"},
     {count: data?.worker_issues?.length, title: "Worker check-ins", detail: "Check local processes", icon: Activity, href: "/processing#workers"},
@@ -43,13 +50,33 @@ export function Overview() {
   return <div className="space-y-7">
     <div className="flex items-center justify-between gap-3">
       <div><h1 className="text-3xl font-semibold">Studio overview</h1>
-        <p className="mt-1.5 text-sm text-zinc-400">{data ? `${data.pending_reviews} pending records · ${data.review_groups} review groups · ${data.duplicate_records} duplicate renders in the library` : "Checking the active profile…"}</p>
+        <p className="mt-1.5 text-sm text-zinc-400">{data ? `${data.unique_media} unique videos · ${videos.data?.count ?? "…"} sources · ${data.duplicate_records} duplicates` : "Checking the active profile…"}</p>
       </div>
       <button aria-label="Refresh overview" type="button" onClick={() => queries.forEach(q => void q.refetch())} className="flex shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-zinc-400 hover:text-white">
         <RefreshCw size={14} className={queries.some(q=>q.isFetching) ? "animate-spin" : ""}/> <span className="hidden sm:inline">Refresh</span>
       </button>
     </div>
     {queries.some(q => q.isError) && <p role="alert" className="text-sm text-amber-300">Some workspace data is unavailable. Refresh before acting on these counts.</p>}
+    <section aria-label="Production progress" className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+      {([
+        ["Ready to export", ready?.total, ready?.total ? "#exports" : "/schedule"],
+        ["To review", pending, "/reviews"],
+        ["Approved", stats.isError ? undefined : counts?.review_status.approved, "/schedule"],
+        ["Past due", data?.overdue_exports, "/schedule#plans"],
+      ] as const).map(([title,count,href],i)=>
+        <Link href={href} key={title} className={"rounded-2xl border p-3 transition sm:p-4 " + (i===0 ?
+          "border-indigo-400/40 bg-indigo-500/12 hover:bg-indigo-500/20" : "border-white/10 bg-[#141419] hover:border-white/25")}>
+          <div className="flex items-center justify-between text-sm text-zinc-300">{title}<ChevronRight size={15}/></div>
+          <p className={"mt-1 text-3xl font-semibold tabular-nums "+(i===0 ? "text-indigo-200" : i===3 && count ? "text-amber-300" : "")}>{count ?? "—"}</p>
+        </Link>)}
+    </section>
+    {ready && ready.total === 0 && !!counts?.review_status.approved &&
+      <Link href="/schedule" className="-mt-4 block text-sm text-indigo-300">No approvals have cleared export checks. Resolve blockers →</Link>}
+    {!!ready?.total && <section id="exports" className="scroll-mt-24 space-y-2">
+      <h2 className="text-lg font-semibold">Ready for manual export</h2>
+      {ready.clips.map(c=><Link className="block truncate text-sm text-indigo-200" key={c.clip_id} href={"/clips?clip="+c.clip_id}>{c.title} →</Link>)}
+      {ready.total>4 && <Link className={action} href="/clips">Open library →</Link>}
+    </section>}
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_310px]">
       <section className="min-w-0">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -97,17 +124,6 @@ export function Overview() {
       <button className={action} disabled={ack.isPending} onClick={() => ack.mutate(alert.id)}>Acknowledge</button>
     </div>)}
     {ack.isError && <p role="alert">Could not acknowledge alert.</p>}
-    <section className={surface + " grid grid-cols-2 divide-white/10 p-2 sm:grid-cols-4 sm:divide-x"}>
-      {[
-        ["Sources", videos.data?.count, "/sources"],
-        ["Unique videos", data?.unique_media, "/clips"],
-        ["Editorial approvals", counts?.review_status.approved, "/schedule"],
-        ["Planned exports", data?.planned_exports, "/schedule"],
-      ].map(([title, count, url]) => <Link key={title} href={String(url)} className="group p-3 sm:px-5">
-        <p className="text-sm font-medium text-zinc-400 group-hover:text-indigo-200">{title}</p>
-        <p className="mt-1 text-2xl font-semibold tabular-nums">{count ?? "—"}</p>
-      </Link>)}
-    </section>
     <section id="workers" className="scroll-mt-24 space-y-3">
       <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">Worker health</h2>
         <Link className={action} href="/processing#workers">Manage workers <ArrowRight size={16}/></Link></div>

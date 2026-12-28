@@ -102,6 +102,59 @@ const button = "rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold hover:b
 const platforms = ["TikTok", "Instagram Reels", "Facebook Reels", "YouTube Shorts", "X", "Threads"];
 const profileLabel = (a: Profile) => a.platform + " · @" + a.handle;
 
+function localStamp(time:Date) {
+  const two=(v:number)=>String(v).padStart(2,"0");
+  return time.getFullYear()+"-"+two(time.getMonth()+1)+"-"+two(time.getDate())+"T"+two(time.getHours())+":"+two(time.getMinutes());
+}
+
+function WeekPlanner({data,now,move}:{data:Calendar;now:number;move:(p:Plan,stamp:string)=>void}) {
+  const [offset,setOffset]=useState(0);
+  const [selected,select]=useState("");
+  const days=Array.from({length:7},(_,i)=>{
+    const d=new Date(now);
+    d.setHours(12,0,0,0);
+    d.setDate(d.getDate()+offset+i);
+    return {label:d.toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"}),date:localStamp(d).slice(0,10)};
+  });
+  const plans=data.plans.filter(p=>p.status==="planned");
+  function movable(p:Plan) {
+    return !p.latest_delivery && Date.parse(p.planned_at)>now && data.handoffs.some(h=>h.id===p.handoff_id && h.rights_confirmed);
+  }
+  function drop(id:string,day:string) {
+    const plan=plans.find(p=>p.id===id && movable(p));
+    if(!plan)return;
+    const stamp=day+localStamp(new Date(plan.planned_at)).slice(10);
+    select("");
+    move(plan,stamp);
+  }
+  return <section id="week" className="scroll-mt-24 space-y-3 rounded-2xl border border-white/10 bg-zinc-900/70 p-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="font-semibold">Export calendar</h2>
+      <div className="flex gap-2 text-sm">
+        <button className={button} aria-label="Previous week" onClick={()=>setOffset(offset-7)}>←</button>
+        <button className={button} onClick={()=>setOffset(0)}>Today</button>
+        <button className={button} aria-label="Next week" onClick={()=>setOffset(offset+7)}>→</button>
+      </div>
+    </div>
+    <p className="text-xs text-zinc-400">Device time · {selected?"Choose a new date below or cancel the move.":"Drag or select a future plan to propose another date. Save after checking the time."}</p>
+    {selected && <button className="text-sm text-indigo-200" onClick={()=>select("")}>Cancel move</button>}
+    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 xl:grid-cols-7">
+      {days.map(({date,label})=><div key={date} className="min-h-20 min-w-0 space-y-2 rounded-lg bg-black/25 p-2 text-xs"
+        onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();drop(e.dataTransfer.getData("application/x-clipflow-plan"),date)}}>
+        {selected?<button className="text-indigo-300 underline" onClick={()=>drop(selected,date)}>Move to {label}</button>:<p className="text-zinc-400">{label}</p>}
+        {plans.filter(p=>localStamp(new Date(p.planned_at)).startsWith(date)).sort((a,b)=>Date.parse(a.planned_at)-Date.parse(b.planned_at)).map(p=>
+          <button key={p.id} draggable={movable(p)} disabled={!movable(p)} aria-pressed={selected===p.id}
+            className="w-full rounded-md bg-indigo-400/20 p-2 text-left text-indigo-100 aria-pressed:ring-1 aria-pressed:ring-indigo-300 disabled:bg-white/5 disabled:text-zinc-400"
+            onClick={()=>select(p.id)} onDragStart={e=>e.dataTransfer.setData("application/x-clipflow-plan",p.id)}>
+            {localStamp(new Date(p.planned_at)).slice(11)}
+            <span className="block truncate">{data.destinations.find(a=>a.id===p.destination_id)?.platform}</span>
+            <span className="line-clamp-2 break-words">{data.handoffs.find(h=>h.id===p.handoff_id)?.title}</span>
+          </button>)}
+      </div>)}
+    </div>
+  </section>;
+}
+
 export function Distribution({ accounts = false }: { accounts?: boolean }) {
   const ops = useOperations();
   const [edit, setEdit] = useState<Plan | null>(null);
@@ -128,6 +181,8 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
     queryFn: () => apiRequest<SlotRecommendation>("/distribution/destinations/" + activeDestId + "/recommended-slots"),
     enabled: !accounts && Boolean(activeDestId),
   });
+  const [proposal,setProposal]=useState("");
+  const [checked,setChecked]=useState<Record<string,boolean>>({});
   const [approvedPage, setApprovedPage] = useState(1);
   const approvedClipsQuery = useQuery({
     queryKey: ["approved-clips-for-handoff", approvedPage],
@@ -194,7 +249,10 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
         ? "Live publishing flag is ON. Connected accounts require explicit operator confirmation and full revalidation before dispatch."
         : "Manual export only. Live publishing is disabled."}
     </p>
-    {!accounts && !!ops.data?.overdue_exports && <Link href="#plans" className="block text-sm text-amber-300">Check past-due exports ({ops.data.overdue_exports}) before retrying →</Link>}
+    {!accounts && <div className="flex flex-wrap gap-4 text-sm">
+      {!!ops.data?.overdue_exports && <Link href="#plans" className="text-amber-300">Check past-due exports ({ops.data.overdue_exports}) before retrying →</Link>}
+      <Link href="#week" className="text-indigo-300">Open calendar →</Link>
+    </div>}
     {write.error && <p role="alert" className="text-red-300">{write.error.message}</p>}
     {accounts ? <>
       {creds && (
@@ -356,7 +414,12 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
                     </p>
                   </div>
                   {clip.handoff_blockers?.length ? <div className="max-w-md text-xs text-amber-200">
-                    {clip.handoff_blockers.map(issue=><p className="text-sm" key={issue}>{handoffMessage(issue)}</p>)}
+                    <ol className="list-inside list-decimal space-y-1">{clip.handoff_blockers.map(issue=><li className="text-sm" key={issue}>
+                      {handoffMessage(issue)}{" "}
+                      {issue==="human_hold"?<Link href="/autopilot" className="underline">Review hold →</Link>:
+                       issue==="reopen_and_confirm_intentional_reuse" || issue==="human_approval_required" || issue==="identical_clip_already_approved_or_queued" ?
+                       <Link className="underline" href={"/clips?clip="+clip.clip_id}>Review decision →</Link>:null}
+                    </li>)}</ol>
                     <Rescore clip={clip}/>
                     <Link className="mt-1 inline-block underline" href={clip.rights_confirmed ? `/clips?clip=${clip.clip_id}` : `/sources#rights-${clip.video_id}`}>
                       {clip.rights_confirmed ? "Inspect clip" : "Review source permission"} →
@@ -409,9 +472,12 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
               <Link key={h.id} className="block underline" href={`/sources#rights-${h.video_id}`}>{h.title} →</Link>)}
             {edit && <button type="button" onClick={() => { preview.reset(); setEdit(null); }}>Stop editing</button>}
           </div> :
-        <form onChange={() => preview.reset()} key={edit?.id ?? "new"} className="grid gap-4 rounded-xl border border-zinc-800 bg-zinc-900 p-5 text-sm md:grid-cols-2" onSubmit={e => {
+        <form id="slot-editor" onChange={() => preview.reset()} key={edit ? edit.id+proposal : "new"} className="grid gap-4 rounded-xl border border-zinc-800 bg-zinc-900 p-5 text-sm md:grid-cols-2" onSubmit={e => {
           e.preventDefault();
           const v = new FormData(e.currentTarget);
+          if (localStamp(new Date(String(v.get("time")))) !== v.get("time")) {
+            window.alert("This local time does not exist. Choose another time."); return;
+          }
           const body = {
             destination_id: edit?.destination_id ?? v.get("destination"),
             handoff_id: edit?.handoff_id ?? v.get("handoff"),
@@ -419,7 +485,9 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
             expected_updated_at: edit?.updated_at ?? null,
           };
           if ((e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "preview") preview.mutate(body);
-          else { preview.reset(); write.mutate({ path: "plans", method: "PUT", body }); }
+          else if (!edit || window.confirm("Reschedule this export to "+new Date(body.planned_at).toLocaleString()+" on this device?")) {
+            preview.reset(); write.mutate({ path: "plans", method: "PUT", body });
+          }
         }}>
           <label>Destination
             <select
@@ -439,7 +507,7 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
             {data.handoffs.filter(h => !h.rights_confirmed).map(h =>
               <Link key={h.id} className="block underline" href={`/sources#rights-${h.video_id}`}>Verify permissions for {h.title} →</Link>)}
           </div>}
-          <label>Time on this device<input required type="datetime-local" className={field} name="time" /></label>
+          <label>Time on this device<input required type="datetime-local" defaultValue={edit?proposal:""} className={field} name="time" /></label>
           <div className="flex flex-wrap gap-3 self-end">
             <button value="preview" className={button} disabled={preview.isPending || write.isPending}>Check time</button>
             <button className={button} disabled={write.isPending || preview.isPending}>{edit ? "Reschedule" : "Plan manual export"}</button>
@@ -466,6 +534,14 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
         </section>
       )}
 
+      <WeekPlanner data={data} now={query.dataUpdatedAt} move={(p,stamp)=>{
+        if (localStamp(new Date(stamp))!==stamp || Date.parse(stamp)<=Date.now()) {
+          window.alert("Choose a valid future time on this device."); return;
+        }
+        setEdit(p);setProposal(stamp);
+        preview.mutate({handoff_id:p.handoff_id,destination_id:p.destination_id,planned_at:new Date(stamp).toISOString(),expected_updated_at:p.updated_at});
+        requestAnimationFrame(()=>document.querySelector<HTMLElement>("#slot-editor")?.scrollIntoView({block:"center"}));
+      }}/>
       <h2 id="plans" className="scroll-mt-24 text-lg font-semibold">Export plans ({data.plans.length})</h2>
       {data.plans.map(p => {
         const account = data.destinations.find(a => a.id === p.destination_id);
@@ -474,6 +550,8 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
         const deliveryState = p.latest_delivery?.state;
         const canReconcile = deliveryState && ["submitting", "unknown", "accepted"].includes(deliveryState);
         const isVerified = deliveryState === "verified";
+        const due = p.status==="planned" && !isVerified && Date.parse(p.planned_at)<=query.dataUpdatedAt;
+        const locked = due && !checked[p.id+p.updated_at];
         return <article key={p.id} className="space-y-3 rounded-xl border border-zinc-800 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold">{handoff.title}</h2>
@@ -486,8 +564,12 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
           <p className="text-sm text-zinc-300">{profileLabel(account)} · {formatStatus(p.status)} · {new Date(p.planned_at).toLocaleString(undefined, { timeZone: account.timezone })} {account.timezone}</p>
           {p.status === "planned" && !handoff.rights_confirmed &&
             <Link className="block text-sm text-amber-200 underline" href={`/sources#rights-${handoff.video_id}`}>Export blocked. Review source permissions →</Link>}
-          {p.status === "planned" && !isVerified && Date.parse(p.planned_at) <= query.dataUpdatedAt &&
-            <p className="text-sm text-amber-300">Past due · No verified receipt. Check the destination before retrying.</p>}
+          {due && <div className="space-y-2 rounded-lg border border-amber-400/25 bg-amber-400/5 p-3 text-sm text-amber-200">
+            <p className="font-semibold">Past due · No verified receipt</p>
+            <p>Check {profileLabel(account)} for this video and its posting time. If it is already posted or uncertain, leave this plan unchanged and keep the post link for reconciliation.</p>
+            {!p.latest_delivery && <label className="flex gap-2"><input type="checkbox" checked={!locked} onChange={e=>setChecked({...checked,[p.id+p.updated_at]:e.target.checked})}/>
+              I checked the destination and confirmed nothing was posted.</label>}
+          </div>}
           {["Instagram Reels", "Facebook Reels"].includes(account.platform) && p.status === "planned" &&
             <ReelsPreview key={p.updated_at} plan={p} />}
           {account.platform === "YouTube Shorts" && p.status === "planned" &&
@@ -502,7 +584,7 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
             <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
               {!deliveryState || deliveryState === "retry_wait" ? (
                 <button
-                  disabled={write.isPending || !handoff.rights_confirmed || !creds?.live_publishing_enabled}
+                  disabled={locked || write.isPending || !handoff.rights_confirmed || !creds?.live_publishing_enabled}
                   className="rounded-lg bg-emerald-700 px-3 py-1.5 font-medium text-white hover:bg-emerald-600 disabled:opacity-40"
                   title={creds?.live_publishing_enabled ? "Dispatch through delivery journal" : "Set CLIPFLOW_LIVE_PUBLISHING_ENABLED=1 on backend"}
                   onClick={() => {
@@ -550,9 +632,9 @@ export function Distribution({ accounts = false }: { accounts?: boolean }) {
                 View Live Post ↗
               </a>
             )}
-            {p.status === "planned" && handoff.rights_confirmed && <a href={profileUrl(appConfig.apiBaseUrl.replace(/\/$/, "") + "/distribution/plans/" + p.id + "/download")}>Download MP4</a>}
-            <button disabled={write.isPending || !handoff.rights_confirmed || !!p.latest_delivery} className="disabled:opacity-40" onClick={() => { preview.reset(); setEdit(p); }}>Reschedule</button>
-            {p.status === "planned" && !p.latest_delivery && <button disabled={write.isPending} onClick={() => {
+            {p.status === "planned" && !locked && handoff.rights_confirmed && <a href={profileUrl(appConfig.apiBaseUrl.replace(/\/$/, "") + "/distribution/plans/" + p.id + "/download")}>Download MP4</a>}
+            <button disabled={locked || write.isPending || !handoff.rights_confirmed || !!p.latest_delivery} className="disabled:opacity-40" onClick={() => { preview.reset(); setProposal(localStamp(new Date(p.planned_at))); setEdit(p); requestAnimationFrame(()=>document.getElementById("slot-editor")?.scrollIntoView({block:"center"})); }}>Reschedule</button>
+            {p.status === "planned" && !p.latest_delivery && <button disabled={locked || write.isPending} onClick={() => {
               if (window.confirm("Cancel this plan? The clip stays queued until you withdraw its handoff.")) write.mutate({ path: "plans/" + p.id + "/cancel", body: { expected_updated_at: p.updated_at } });
             }}>Cancel plan</button>}
             <Link href={`/clips?clip=${handoff.clip_id}`}>Inspect clip</Link>

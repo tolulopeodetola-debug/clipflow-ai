@@ -1,5 +1,6 @@
 "use client";
 
+import { EditingTools, ComparePlayers, HookTest } from "./editing-tools";
 import { Rescore } from "./rescore";
 import Link from "next/link";
 import { useState } from "react";
@@ -22,7 +23,7 @@ export function ReviewContext({clip, choose}: {clip: Clip; choose: (id: string) 
   const [checks, setChecks] = useState(false);
   const diagnostics = useQuery({
     queryKey:["editorial-checks",clip.clip_id,clip.updated_at],
-    queryFn:({signal})=>apiRequest<{captions:null|{opening:string; lines:number; fast:number; invalid:number};hook_score:number|null}>(
+    queryFn:({signal})=>apiRequest<{captions:null|{opening:string; lines:number; fast:number; invalid:number};hook_score:number|null;overlap_profiles:number}>(
       "/clips/"+clip.clip_id+"/editorial-checks",{signal}),
     enabled:checks, retry:false,
   });
@@ -56,6 +57,7 @@ export function ReviewContext({clip, choose}: {clip: Clip; choose: (id: string) 
       <summary>Opening, captions and story similarity</summary>
       {diagnostics.isError ? <p role="alert">Unable to read editorial checks.</p> : !diagnostics.data ? <p>Reading captions…</p> :
         <div className="space-y-2 text-zinc-300">
+          {!!diagnostics.data.overlap_profiles && <p className="text-amber-200">At least 80% of this source interval also appears in {diagnostics.data.overlap_profiles} other profile(s). Check for repetition.</p>}
           <p>Final hook score · {diagnostics.data.hook_score == null ? "Unavailable" : diagnostics.data.hook_score+"/100"}</p>
           {captions?.lines ? <>
             <p>First three seconds · {captions.opening || "No opening captions"}</p>
@@ -70,7 +72,9 @@ export function ReviewContext({clip, choose}: {clip: Clip; choose: (id: string) 
         <p className="text-zinc-400">{stories.data.matches.length} possible repeats among {stories.data.checked} recent cuts. Check the videos before deciding.</p>
         {stories.data.matches.map(m=><Link key={m.clip_id} className="block text-indigo-300" href={`/clips?clip=${m.clip_id}`}>{m.title} →</Link>)}
       </div>}
+      <HookTest id={clip.clip_id}/>
     </details>
+    {clip.preview_url && <EditingTools clip={clip}/>}
     <button className="text-sm font-medium text-indigo-300" onClick={() => void comparison.refetch()} disabled={comparison.isFetching}>
       {comparison.isFetching ? "Comparing cuts…" : "Find overlapping or visually similar cuts"}
     </button>
@@ -82,9 +86,7 @@ export function ReviewContext({clip, choose}: {clip: Clip; choose: (id: string) 
       {comparison.data.matches.map(item => <button key={item.clip_id} className="block text-left text-indigo-200" onClick={()=>setPeer(item)}>
         {item.kind === "visual" ? "Visual match" : item.percent+"% overlap"} · {item.title} →
       </button>)}
-      {peer && <div><video key={peer.clip_id} className="max-h-[40vh] w-full rounded-xl bg-black" controls playsInline
-        src={profileUrl(CLIP_API + "/clips/" + peer.clip_id + "/preview")}/>
-        <button className="mt-1" onClick={()=>setPeer(undefined)}>Close comparison</button></div>}
+      {peer && <ComparePlayers clip={clip} peer={{title:peer.title,url:profileUrl(CLIP_API+"/clips/"+peer.clip_id+"/preview")}} close={()=>setPeer(undefined)}/>}
     </div>}
   </div>;
 }

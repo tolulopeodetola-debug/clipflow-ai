@@ -306,6 +306,17 @@ export function ClipReviewPanel({
             className="w-full rounded-lg border border-zinc-700 bg-zinc-950 p-3 text-sm outline-none focus:border-indigo-500 disabled:opacity-50"
           />
 
+          {currentStatus==="pending_review" && !approvedCopy && <div className="flex flex-wrap gap-2">
+            {["Slow start","Missing context","Weak ending","Repetitive"].map(tag=>{
+              const mark="["+tag+"]";
+              const active=reason.includes(mark);
+              return <button type="button" key={tag} aria-pressed={active}
+                disabled={disabled || (!active && reason.length+mark.length+1>2000)}
+                onClick={()=>writeNote(active?reason.replaceAll(mark,"").trim():(reason+" "+mark).trim())}
+                className="rounded-full border border-white/15 px-2 py-1 text-xs aria-pressed:bg-indigo-500/30">{tag}</button>
+            })}
+            <p className="text-xs text-zinc-400">Three separate rejections with the same tag guide future selections in this profile.</p>
+          </div>}
           <p className="text-right text-xs text-zinc-400">
             {!saved ? "Draft unavailable · " : reason.length ? "Draft saved in this tab · " : ""}{reason.length}/2000
           </p>
@@ -319,6 +330,12 @@ export function ClipReviewPanel({
         </label>}
       {currentStatus === "pending_review" && (
         <div className={`fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-[#111117]/98 px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-10px_32px_#0003] ${dialog ? "" : "lg:left-64"}`}>
+          {cannotApprove && !mutation.isPending && <p role="status" className="mb-1 text-center text-xs text-amber-200">
+            {historyQuery.isError ? "Reload to verify review history" : historyQuery.isPending || !clip.copies ?
+              "Checking review history…" : !qualityPassed || clip.handoff_blockers?.includes("media_unavailable") ?
+              "Check the render before approval" : clip.duplicate_occupied ? "Another copy is already approved or queued" :
+              "Add a note and confirm reuse to approve"}
+          </p>}
           <div className="mx-auto flex max-w-4xl items-center justify-center gap-2 text-sm font-semibold">
             {navigate && <button type="button" aria-label="Previous" disabled={mutation.isPending}
               onClick={()=>navigate(-1)} className="h-11 shrink-0 rounded-lg border border-white/15 px-3 text-indigo-200">←<span className="hidden sm:inline"> Previous</span></button>}

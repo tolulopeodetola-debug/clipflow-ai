@@ -167,3 +167,23 @@ main h1 { letter-spacing: -0.035em; }
 @media (max-width: 640px) {
   main h1 { font-size: 1.55rem; }
 }
+
+/* A short landscape display needs the player and the decision bar together. */
+@media (orientation: landscape) and (max-height: 620px) {
+  body:has(.review-stage) header.sticky { height: 2.75rem; }
+  main:has(.review-stage) { padding-block: .375rem; }
+  main:has(.review-stage) > nav { margin-bottom: .25rem; }
+  main:has(.review-stage) > nav a { padding-block: .25rem; }
+  .review-workspace:has(.review-stage) > div:first-child {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .review-workspace:has(.review-stage) > div:first-child:focus-within {
+    position: static; width: auto; height: auto; clip-path: none;
+  }
+  .review-workspace > details { margin-bottom: .375rem; padding-block: .25rem; }
+  .review-stage { grid-template-columns: minmax(0, 43fr) minmax(0, 57fr); gap: .75rem; }
+  .review-stage > section:first-child { position: sticky; top: 3rem; align-self: start; }
+  .review-player { min-height: 0; }
+  .review-player > video { max-height: max(6rem, calc(100dvh - 15rem - env(safe-area-inset-bottom))); }
+  [aria-label="Clip preview"] video { max-height: calc(100dvh - 14rem); }
+}

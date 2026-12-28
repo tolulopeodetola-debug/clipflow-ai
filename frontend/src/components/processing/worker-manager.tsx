@@ -47,6 +47,12 @@ export function WorkerManager({queued}: {queued:number}) {
       <span>Memory · {r.memory_used_pct == null ? "Unknown" : "~" + r.memory_used_pct+"%"}</span>
       <span>Free disk · {formatBytes(r.disk_free)}</span><span>{d.running} running across profiles</span>
     </div>
+    {d.managed.processing.status==="running" && <div className="space-y-1 text-sm">
+      <p>{Math.max(0,d.managed.processing.slots-d.running)} of {d.managed.processing.slots} processing slots available · one per active profile</p>
+      <progress aria-label="Occupied slots" max={d.managed.processing.slots} value={d.running} className="w-full accent-indigo-400"/>
+    </div>}
+    {(r.memory_used_pct!=null && r.memory_used_pct>=90 || r.disk_free<5*1024**3 || r.load_one_minute>r.cpu_count) &&
+      <p className="text-sm text-amber-200">Limited host resources. Check memory, CPU and disk space before adding more slots.</p>}
     {(["processing","supervisor"] as const).map(worker=>{
       const m = d.managed[worker];
       const heartbeat = d.workers.find(w=>w.worker_name === worker);

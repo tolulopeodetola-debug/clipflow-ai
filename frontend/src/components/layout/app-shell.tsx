@@ -10,8 +10,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api/client";
+import { useActiveProfile } from "@/hooks/use-active-profile";
 import {
-  getActiveProfileSlug,
   PROFILE_CHANGE_EVENT,
   setActiveProfileSlug,
 } from "@/lib/profile-store";
@@ -34,16 +34,11 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [activeSlug, setActiveSlug] = useState<string>(() => getActiveProfileSlug());
+  const activeSlug = useActiveProfile();
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    const sync = (event: Event) => {
-      const nextSlug =
-        event instanceof CustomEvent && typeof event.detail === "string"
-          ? event.detail
-          : getActiveProfileSlug();
-      setActiveSlug(nextSlug);
+    const sync = () => {
       void queryClient.resetQueries();
     };
     window.addEventListener(PROFILE_CHANGE_EVENT, sync);

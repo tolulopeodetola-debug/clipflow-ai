@@ -46,6 +46,13 @@ async function checkWorkspace() {
           await approve.waitFor();
           const box = await approve.boundingBox();
           assert.ok(box && box.y >= 0 && box.y + box.height <= 850);
+          if (width === 375) {
+            await page.setViewportSize({width:844, height:390});
+            const frame = await page.locator("video[controls]").first().boundingBox();
+            const toolbar = await approve.boundingBox();
+            assert.ok(frame && toolbar && frame.y + frame.height <= toolbar.y - 36, "Landscape controls overlap");
+            await page.setViewportSize({width, height:850});
+          }
           await page.locator("#review-reason").fill("Draft for local test");
           await page.getByRole("button", {name: "Next clip",exact:true}).click();
           await page.waitForFunction(id => {

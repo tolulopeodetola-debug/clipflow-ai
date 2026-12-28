@@ -211,7 +211,7 @@ function ClipPreview({
         role="dialog"
         aria-modal="true"
         aria-label="Clip preview"
-        className="max-h-[92dvh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950 p-4 pb-24 sm:p-6 sm:pb-24"
+        className="max-h-[92dvh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950 p-4 pb-32 sm:p-6 sm:pb-32"
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (event.key === "Escape") onClose();
@@ -246,6 +246,7 @@ function ClipPreview({
           <div className="flex justify-center rounded-xl bg-black md:sticky md:top-0 md:self-start">
 
             <video
+              id={"player-"+clip.clip_id}
               src={getPreviewUrl(clip)}
               poster={posterUrl(clip)}
               controls
@@ -258,7 +259,7 @@ function ClipPreview({
 
           <div className="space-y-5">
 
-            <ReviewContext clip={clip} choose={choose}/>
+            <ReviewContext key={clip.clip_id} clip={clip} choose={choose}/>
             <ClipReviewPanel dialog key={clip.clip_id} clip={clip} onUpdated={onUpdated}/>
             {[
               ["Export checks and download", <ClipDeliveryPanel key="delivery" clip={clip}/>],
@@ -436,6 +437,8 @@ export function ClipLibrary({
     else setFocus(clips[target].clip_id);
   }, [clips, current, page, totalPages, setPage]);
   const currentId = current?.clip_id;
+  // Pin the first selection before showing it. A new render can reorder the next poll.
+  if (isReviewQueue && !focus && currentId) setFocus(currentId);
   useEffect(() => {
     if (!isReviewQueue || !clipsQuery.data || missingFocus) return;
     const url = new URL(window.location.href);
@@ -474,7 +477,7 @@ export function ClipLibrary({
   }
 
   return (
-    <div className={isReviewQueue ? "space-y-3 pb-20" : "space-y-5"}>
+    <div className={isReviewQueue ? "review-workspace space-y-3 pb-28" : "space-y-5"}>
 
       <div className="flex items-center justify-between gap-3">
 
@@ -648,7 +651,7 @@ export function ClipLibrary({
       {clipsQuery.isPending ? (
 
         <div className={`${panel} p-12 text-center text-zinc-400`}>
-          Loading clip library...
+          {isReviewQueue ? "Loading review queue…" : "Loading clip library…"}
         </div>
 
       ) : clipsQuery.isError ? (
@@ -714,10 +717,10 @@ export function ClipLibrary({
         </div>
 
       ) : isReviewQueue ? (
-        <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(240px,0.85fr)_minmax(300px,1fr)] 2xl:grid-cols-[minmax(280px,1fr)_minmax(320px,1fr)_240px]">
+        <div className="review-stage grid min-w-0 gap-5 lg:grid-cols-[minmax(240px,0.85fr)_minmax(300px,1fr)] 2xl:grid-cols-[minmax(280px,1fr)_minmax(320px,1fr)_240px]">
           <section className="min-w-0 lg:sticky lg:top-20 lg:self-start">
-            <div className="flex min-h-52 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black">
-              {current.preview_url ? <video key={current.clip_id} src={getPreviewUrl(current)} poster={posterUrl(current)} controls playsInline preload="metadata"
+            <div className="review-player flex min-h-52 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-black">
+              {current.preview_url ? <video id={"player-"+current.clip_id} key={current.clip_id} src={getPreviewUrl(current)} poster={posterUrl(current)} controls playsInline preload="metadata"
                 onError={() => setFailedPreview(current.clip_id)} onCanPlay={() => setFailedPreview(undefined)}
                 aria-label={current.title} className="max-h-[clamp(13rem,calc(100dvh_-_24rem),48dvh)] w-full object-contain sm:max-h-[clamp(13rem,calc(100dvh_-_27rem),62dvh)]"/> : <p>Preview unavailable</p>}
             </div>

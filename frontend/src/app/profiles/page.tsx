@@ -1,14 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Layers, Plus, CheckCircle2, PauseCircle, PlayCircle, Trash2, Edit3, Users } from "lucide-react";
 
 import { apiRequest } from "@/lib/api/client";
+import { useActiveProfile } from "@/hooks/use-active-profile";
 import {
-  getActiveProfileSlug,
-  PROFILE_CHANGE_EVENT,
   setActiveProfileSlug,
 } from "@/lib/profile-store";
 import { formatStatus } from "@/utils/format";
@@ -129,17 +128,13 @@ function parseCsvList(raw: string): string[] {
 
 export default function ProfilesPage() {
   const client = useQueryClient();
-  const [activeSlug, setActiveSlug] = useState<string>(() => getActiveProfileSlug());
+  const activeSlug = useActiveProfile();
   const [showCreate, setShowCreate] = useState(false);
   const [rate, setRate] = useState("");
+  const [income,setIncome]=useState<Record<string,string>>({});
+  const [extra,setExtra]=useState<Record<string,string>>({});
   const [editing, setEditing] = useState<ContentProfile | null>(null);
   const [selectedPreset, setSelectedPreset] = useState<ProfilePreset | null>(null);
-
-  useEffect(() => {
-    const sync = () => setActiveSlug(getActiveProfileSlug());
-    window.addEventListener(PROFILE_CHANGE_EVENT, sync);
-    return () => window.removeEventListener(PROFILE_CHANGE_EVENT, sync);
-  }, []);
 
   const query = useQuery({
     queryKey: ["profiles"],
@@ -230,12 +225,25 @@ export default function ProfilesPage() {
         </div>
         <div className="divide-y divide-white/10">{data.profiles.map(({slug,name,stats})=>{
           const cost = rate !== "" && Number(rate)>=0 && stats.processing_seconds != null ? Number(rate)*stats.processing_seconds/3600 : null;
+          const revenue=income[slug];
+          const other=extra[slug];
+          const net = cost!=null && revenue && other && Number(revenue)>=0 && Number(other)>=0 ?
+            Number(revenue)-Number(other)-cost : null;
           return <div key={slug} className="grid grid-cols-2 gap-3 py-3 text-sm sm:grid-cols-3 xl:grid-cols-6">
             <Link href="/processing" onClick={()=>setActiveProfileSlug(slug)} className="self-center break-words font-medium text-indigo-300">{name} →</Link>
             {[["Running / queued", (stats.jobs.running ?? 0)+" / "+(stats.jobs.queued ?? 0)],["Jobs", stats.processing_samples],
               ["New segments",stats.new_segments_last_24h],["Median job",stats.median_processing_seconds == null ? "—" : stats.median_processing_seconds+"s"],
               ["Est. compute",cost == null ? "—" : "$"+cost.toFixed(2)]].map(([label,value])=>
                 <div key={label}><p className="text-xs text-zinc-400">{label}</p><p className="mt-1 font-semibold tabular-nums">{value}</p></div>)}
+            <details className="col-span-full text-sm text-zinc-300">
+              <summary>Estimate net earnings · {name}</summary>
+              <div className="mt-3 flex flex-wrap items-end gap-3">
+                <label>Revenue (USD)<input className={field+" block w-32"} type="number" min="0" step=".01" value={revenue??""} onChange={e=>setIncome({...income,[slug]:e.target.value})}/></label>
+                <label>Other costs (USD)<input className={field+" block w-32"} type="number" min="0" step=".01" value={other??""} onChange={e=>setExtra({...extra,[slug]:e.target.value})}/></label>
+                <span>{net==null?"Enter both amounts and a rate. Requires measured job time.":"Est. net $"+net.toFixed(2)}</span>
+              </div>
+              <p className="mt-2 text-xs text-zinc-400">Last 24 hours only. Amounts stay on this page. Include all costs besides measured compute in other costs.</p>
+            </details>
           </div>;
         })}</div>
         <p className="text-xs leading-5 text-zinc-400">Estimate uses your optional rate and summed completed job time, including overlapping jobs. Excludes provider charges.</p>

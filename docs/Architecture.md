@@ -35,7 +35,7 @@ The supervisor and standalone profile pools recheck admission at slot entry. Rev
 
 ## Database
 
-[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0020. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
+[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0021. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
 
 | Revisions | Tables and responsibility |
 |---|---|
@@ -55,10 +55,11 @@ The supervisor and standalone profile pools recheck admission at slot entry. Rev
 | 0018 | panel_sessions adds vision_model and media_sha256 |
 | 0019 | auto_sourcing_configs and auto_sourcing_runs store workspace-specific discovery settings and outcomes. |
 | 0020 | content_profiles supplies brand rules and worker admission status for each workspace. |
+| 0021 | publishing_handoffs retains withdrawn history. Partial unique indexes enforce one active handoff per clip and lifecycle. autopilot_events records a human return from queued to awaiting eligibility. |
 
 ## HTTP surface
 
-[OpenAPI](openapi.json) lists all 106 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
+[OpenAPI](openapi.json) lists all 110 paths, methods, parameters, declared bodies and response schemas. Some handlers return dictionaries with little schema detail. See backend/app/api for runtime behavior. Root and /health sit outside /api/v1.
 
 | Group | Operations |
 |---|---|

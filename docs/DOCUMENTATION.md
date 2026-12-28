@@ -6,7 +6,7 @@
 
 [Current local panel architecture, delivery requirements and quarantine lifecycle](Panel-audit.md)
 
-> **Version:** V2.0 Multi-Profile Platform (Schema Revision `0020`, 106 OpenAPI paths, 33 application tables, 13 Next.js routes)
+> **Version:** V2.0 Multi-Profile Platform (Schema Revision `0021`, 110 OpenAPI paths, 33 application tables, 13 Next.js routes)
 > **Updated:** 27 December 2026
 > **Scope:** Centralized autonomous multi-profile, multi-niche, multi-account content clipping & social media publishing platform (`R01–R13`, `B00–B12`, Test Crowd, 30-Day Quarantine, Comma/Excel YouTube Import, 3-Day Inactivity Auto-Sourcing, Hybrid Owner Direct-Publish, and Multi-Profile Brand OS).
 
@@ -97,7 +97,7 @@ npm run dev
 
 ---
 
-## 4. Database Schema (Alembic Revision `0020` · 33 Application Tables)
+## 4. Database Schema (Alembic Revision `0021` · 33 Application Tables)
 
 | Revision | Tables | Responsibility |
 |---|---|---|
@@ -117,6 +117,7 @@ npm run dev
 | `0018` | `panel_sessions` adds `vision_model` and `media_sha256` | Local vision review provenance and delivery checks |
 | `0019` | `auto_sourcing_configs`, `auto_sourcing_runs` | Inactivity-triggered YouTube creator auto-sourcing (default 3 days / 1–30 days configurable), zero-API-key RSS/yt-dlp discovery, deduplication, and audit history |
 | `0020` | `content_profiles` | Multi-profile, multi-niche, multi-account brand OS (8 niche presets, isolated workspaces via `X-ClipFlow-Profile`, per-profile seed creators/channels/keywords, clipping rules, watermarks/framing/captions, daily targets, review mode, and multi-profile worker orchestration) |
+| `0021` | `publishing_handoffs`, `autopilot_events` | Withdraw unused handoffs, retain history and enforce active uniqueness. |
 
 Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `docs/orm.sql`.
 
@@ -149,7 +150,16 @@ Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `do
 - `GET /api/v1/operations/workers` reports process state, check-ins, queue activity and host resources. Use Processing to issue a confirmed POST from the loopback UI on port 3000 with `X-ClipFlow-Control: local-only`. Select 1–4 slots for all active profiles, up to one job per profile. Processing runs real queued work with installed local models. Missing models can fail jobs. Supervisor preview skips discovery and records operational history. Neither managed process inherits provider credentials. A crashing process gets up to two restarts. Retry interrupted jobs manually. Standalone workers remain under their original operator’s control.
 - Analytics returns an `editorial` section. Each verified plan contributes its latest observation. Compare retention within one platform, with at least three measured posts per duration group and two groups before suggesting a test. Missing data remains unknown. An observed difference cannot establish causation.
 
-## 6. REST API Surface (106 Paths)
+### Reviewing and recovering clips
+
+- Use `export_ready` and `export_blockers` for manual downloads. A technically ready render can still lack permission or a required review. The publishing-ready list applies these checks. A download never verifies delivery.
+- Dismiss copy records a rejection with the approved peer ID in `duplicate_of`. The server verifies identical media and current approval. A normal rejection retains the separate intentional reuse check.
+- `GET /api/v1/clips/{clip_id}/editorial-checks` reports opening text, cue timing and cues above 20 characters per second. `POST /api/v1/clips/{clip_id}/compare-stories` compares descriptions for up to 12 recent alternatives with local Ollama. Inspect the videos before relying on suggestions.
+- `POST /api/v1/clips/{clip_id}/rescore` fills a missing final assessment using the stored transcript, quality report, policy and installed local model. Existing scores remain unchanged. Missing evidence can still prevent automatic eligibility.
+- Verify the destination before cancelling an unused plan. Once all plans are cancelled and there is no delivery history, use Schedule or `POST /api/v1/distribution/handoffs/{handoff_id}/withdraw` with `confirmed_unpublished` set to true and a reason. Withdrawal returns the clip to review, preserves the original handoff and requires fresh approval. If delivery is uncertain, reconcile first.
+- Worker check-ins distinguish preview and execution. Portfolio estimates multiply completed job-hours by the optional rate, counting overlapping jobs individually. Analytics excludes predictions made after observations and needs at least five paired samples per platform for the Test Crowd comparison.
+
+## 6. REST API Surface (110 Paths)
 
 Full machine-readable contract: `docs/openapi.json`.
 

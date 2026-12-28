@@ -66,7 +66,7 @@ The local Reels checks use the [Instagram publishing reference](https://www.post
 All five API-capable V1 destinations now have Keychain-backed, host-allowlisted `delivery_adapter.Adapter` implementations wired through `app/services/provider_registry.py` and `app/workers/delivery_worker.py`:
 
 - **YouTube Shorts** (`youtube_auth.py`, `youtube_delivery.py`, `youtube_metrics.py`): Desktop OAuth (S256 PKCE), resumable upload, lookup reconciliation and aggregate video metrics.
-- **Instagram Reels, Facebook Reels & Threads** (`meta_delivery.py`): Graph API / Threads API container & Reels upload-session flows, receipt lookup and insights reader. Instagram Reels and Threads enforce a public HTTPS media URL (`CLIPFLOW_META_MEDIA_BASE_URL`) and reject loopback/private hosts.
+- **Instagram Reels, Facebook Reels & Threads** (`meta_delivery.py`): Graph API / Threads API container & Reels upload-session flows, receipt lookup and insights reader. Instagram Reels and Threads require a matching receipt from the staging workflow below.
 - **X** (`x_delivery.py`): Chunked media upload (`INIT`/`APPEND`/`FINALIZE`/`STATUS`), v2 tweet creation, author-verified lookup reconciliation and public metrics reader.
 - **TikTok**: Strictly blocked from automated dispatch (`manual_export_only`).
 
@@ -75,3 +75,9 @@ All live remote submissions remain disabled by default behind `CLIPFLOW_LIVE_PUB
 ## Plan authorization · 28 December 2026
 
 Every existing and future calendar item defaults to manual export. An execution-enabled worker only considers due plans with unexpired automatic approval. It reconciles unresolved attempts separately. The account, connection revision, schedule, upload settings, metadata and media fingerprint must match the saved preview. A public link supplied by the owner remains a local report. See the [operator guide](DOCUMENTATION.md) for recovery steps.
+
+## External storage · revision 0024
+
+Only Instagram Reels and Threads can use staging. Keep live publishing off during development. The `stage-media` endpoint requires `confirm_upload` set to true and the calendar's `expected_updated_at`. The profile and platform must allow delivery, dry run must be off, hosting must be configured and the operator must explicitly authorize the upload. A clicked upload can incur charges or expose a file externally. Staging alone cannot authorize publication.
+
+Use the configured `CLIPFLOW_MEDIA_HOST_*` storage settings. An optional `CLIPFLOW_MEDIA_HOST_PUBLIC_BASE_URL` must map to the same object key as the storage bucket. Otherwise ClipFlow issues a 24-hour signed URL and requires 35 minutes of coverage after the later of now or the scheduled time. The API returns receipt metadata and omits the signed URL. A storage or credential change can invalidate it. Review the remote object before retrying any interrupted upload. The former `CLIPFLOW_META_MEDIA_BASE_URL` fallback is no longer used.

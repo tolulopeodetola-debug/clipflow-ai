@@ -6,7 +6,7 @@
 
 [Current local panel architecture, delivery requirements and quarantine lifecycle](Panel-audit.md)
 
-> **Version:** V2.0 Multi-Profile Platform (Schema Revision `0023`, 115 OpenAPI paths, 35 application tables, 13 Next.js routes)
+> **Version:** V2.0 Multi-Profile Platform (Schema Revision `0024`, 115 OpenAPI paths, 36 application tables, 13 Next.js routes)
 > **Updated:** 27 December 2026
 > **Scope:** Centralized autonomous multi-profile, multi-niche, multi-account content clipping & social media publishing platform (`R01–R13`, `B00–B12`, Test Crowd, 30-Day Quarantine, Comma/Excel YouTube Import, 3-Day Inactivity Auto-Sourcing, Hybrid Owner Direct-Publish, and Multi-Profile Brand OS).
 
@@ -46,7 +46,7 @@ flowchart LR
 ```
 
 ### Tech Stack
-- **Backend:** Python 3.12, FastAPI, Uvicorn, SQLAlchemy 2, Alembic (`0015`), SQLite (foreign keys enabled), Pydantic v2, `faster-whisper` (CPU `int8`), OpenAI SDK, FFmpeg (`libass`, `libx264`, `drawtext`) & `ffprobe`, Pillow, OpenCV, SoundFile, `httpx`, `keyring` (macOS Keychain).
+- **Backend:** Python 3.12, FastAPI, Uvicorn, SQLAlchemy 2, Alembic (`0024`), SQLite (foreign keys enabled), Pydantic v2, `faster-whisper` (CPU `int8`), OpenAI SDK, FFmpeg (`libass`, `libx264`, `drawtext`) & `ffprobe`, Pillow, OpenCV, SoundFile, `httpx`, `keyring` (macOS Keychain).
 - **Frontend:** Next.js 16.5 (App Router, Webpack build), React 19, TypeScript, Tailwind CSS, TanStack Query, Lucide Icons, Base UI / shadcn primitives.
 
 ---
@@ -97,7 +97,7 @@ npm run dev
 
 ---
 
-## 4. Database Schema (Alembic Revision `0023` · 35 Application Tables)
+## 4. Database Schema (Alembic Revision `0024` · 36 Application Tables)
 
 | Revision | Tables | Responsibility |
 |---|---|---|
@@ -120,6 +120,7 @@ npm run dev
 | `0021` | `publishing_handoffs`, `autopilot_events` | Withdraw unused handoffs, retain history and enforce active uniqueness. |
 | `0022` | `delivery_events` | Persist the fingerprint at submission. No historical backfill. |
 | `0023` | `plan_decisions`, `edit_lineage` | Record plan decisions separately from receipts. Preserve edit ancestry and prevent duplicate renders. Downgrade requires both tables to be empty. |
+| `0024` | `staged_media` | Retain the latest confirmed upload receipt per plan. Downgrade stops if receipts exist. |
 
 Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `docs/orm.sql`.
 
@@ -156,7 +157,7 @@ Authoritative schema exports live in `docs/fresh.sql`, `docs/local.sql`, and `do
 
 - Use `export_ready` and `export_blockers` for manual downloads. A technically ready render can still lack permission or a required review. The publishing-ready list applies these checks. A download never verifies delivery.
 - Dismiss copy records a rejection with the approved peer ID in `duplicate_of`. The server verifies identical media and current approval. A normal rejection retains the separate intentional reuse check.
-- `GET /api/v1/clips/{clip_id}/editorial-checks` reports opening text, cue timing and cues above 20 characters per second. `POST /api/v1/clips/{clip_id}/compare-stories` compares descriptions for up to 12 recent alternatives with local Ollama. Inspect the videos before relying on suggestions.
+- `GET /api/v1/clips/{clip_id}/editorial-checks` reports opening text, cue timing and phrases above 20 characters per second. `POST /api/v1/clips/{clip_id}/compare-stories` compares descriptions for up to 12 recent alternatives with local Ollama. Inspect the videos before relying on suggestions.
 - `POST /api/v1/clips/{clip_id}/rescore` fills a missing final assessment using the stored transcript, quality report, policy and installed local model. Existing scores remain unchanged. Missing evidence can still prevent automatic eligibility.
 - Verify the destination before cancelling an unused plan. Once all plans are cancelled and there is no delivery history, use Schedule or `POST /api/v1/distribution/handoffs/{handoff_id}/withdraw` with `confirmed_unpublished` set to true and a reason. Withdrawal returns the clip to review, preserves the original handoff and requires fresh approval. If delivery is uncertain, reconcile first.
 - Worker check-ins distinguish preview and execution. Portfolio estimates multiply completed job-hours by the optional rate, counting overlapping jobs individually. Analytics uses the original handoff score from before the first submission and needs at least five paired samples per platform for the Test Crowd comparison.
@@ -165,6 +166,11 @@ Managed processing limits new work to one slot at 90% memory usage or higher, wh
 
 ### Editing and comparing
 
+Use the full-screen editor from Review or the clip preview. Zoom the waveform from 1× to 8×, drag either endpoint and use **Play selection** to audition the trim. The preview still shows the edited version. Timed playback shows the original render. Arrow keys select a cue, K toggles playback, and Escape closes the editor outside an active render. These shortcuts yield to text and media controls.
+
+Contiguous identical word highlights count as one visible phrase. Changing the text updates those highlights together. Timing changes affect one cue. If the word count changes, the edited phrase uses plain text because highlight timing is unknown. Review quiet audio intervals of at least 0.6 seconds before trimming. Optional edge trimming retains a short margin. Interior gaps are never cut automatically. Local transcripts can carry per-word confidence. Values below 65% are listening prompts. Missing confidence remains unknown.
+
+
 1. Choose **Caption timeline and framing** in Review or Clip library. Use a cue or the dropdown to seek. Times are seconds from the beginning of the clip. Playback uses the original. Set in and out on the waveform and turn on **Show draft frame** to inspect the edited still. Use fit or blur to preserve wide scenes. Follow face estimates motion visually. Choose manual framing if it follows the wrong person. Caption drafts persist in local browser storage per profile, clip and version. Undo and redo last for the current editing session. Reset a draft to remove it from this browser.
 2. The captions PUT accepts paired integer `start_cs` and `end_cs` in centiseconds, optional `expected_version` and at most 500 edited cues. An active handoff locks rendering. Each successful render creates another clip version. Follow the returned `clip_id`. The original keeps its file, decisions and scores. Review and score the new version separately. Open or compare prior cuts from version history. The optional `trim_start_cs` and `trim_end_cs` bound the retained interval. Keep at least one second and one cue when trimming. Use `crop_center` from 0 to 1 with smart crop to set a horizontal position. POST the same inputs with `preview_cs` to `/api/v1/clips/{clip_id}/caption-preview` for a temporary JPEG preview.
 3. Find similar cuts to compare two players. The second player starts muted. Indexed uploads with at least 80% source interval overlap across profiles trigger a count in editorial checks. This is advisory. No other profile's titles or IDs are disclosed.
@@ -172,6 +178,11 @@ Managed processing limits new work to one slot at 90% memory usage or higher, wh
 5. Use review tags to guide future selections. A fixed editorial reminder activates after three distinct human rejections with the same tag among the last 100 decisions for a profile. Only the most recent decision per clip counts. Reopening removes that signal. Dismissed duplicates and free-form note contents are excluded from prompts.
 
 ### Planning and interpreting results
+
+- When a manual download is blocked, open **Schedule → Export plans**. The library checks the same decisions and directs multiple destinations to Schedule. For an overdue slot, verify the destination independently before recording a decision. A suspended, automatic, awaiting-approval or reported-posted plan prevents manual download. A checked unpublished plan without delivery history can return to manual work.
+- Owner-reported posts no longer count as pending exports. Discovery identifies a separate hold on unverified owner reports. Review the saved link and plan history. Do not retry a publication or create a provider receipt from an owner statement. A manual-only post without independent provider evidence remains protected. Automatic refill stays blocked.
+- **Test Crowd** comparisons group observations by distinct media fingerprint. Individual AI roles are separated by platform and model. Only a complete set of distinct roles recorded before submission contributes. At least five distinct renders and variation in both measures are needed for a correlation. This is observational evidence. It does not establish lift or automatically change weights.
+
 
 - In Schedule, drag a future eligible plan to a date or select the plan and choose a date. The proposal preserves the local hour and minute and checks the destination timezone and limits. Confirm the reschedule to save. Rescheduling clears authorization and returns to manual export.
 - Use **Plan action** to suspend an uncertain plan. If a provider attempt is unresolved, reconcile it before any retry. Otherwise check the destination, then record a public post URL and actual publishing time or confirm nothing was posted. Owner reports close the plan without verified analytics. Closing an unused plan cancels the slot. Withdraw an unused handoff separately to return the clip to review.
@@ -222,7 +233,7 @@ Edit `clipflow-ai/backend/.env` (never commit `.env`):
    - Restart backend → open **Accounts** → add your YouTube Shorts destination → click **Connect YouTube account**, enter your Channel ID (`UC...`), and complete Google login in your browser (stored in macOS Keychain).
    - Or via CLI: `.venv/bin/python -m scripts.youtube_account connect <DESTINATION_UUID> <CHANNEL_ID>`.
 3. **Meta (Instagram Reels, Facebook Reels, Threads)**
-   - Set `CLIPFLOW_META_APP_ID`, `CLIPFLOW_META_APP_SECRET`, and (for Instagram Reels & Threads) `CLIPFLOW_META_MEDIA_BASE_URL=https://...` pointing to your public HTTPS clip host.
+   - Meta account configuration uses `CLIPFLOW_META_APP_ID` and `CLIPFLOW_META_APP_SECRET`. Instagram Reels and Threads require a confirmed per-plan storage receipt. See [provider gates](Provider-gates.md). The old generic media base URL no longer authorizes delivery.
    - Bind your Page / IG Professional / Threads Account ID & access token in **Accounts** (stored in macOS Keychain).
 4. **X (Twitter)**
    - Set `CLIPFLOW_X_CLIENT_ID` and `CLIPFLOW_X_CLIENT_SECRET` (requires paid X API write + video upload tier).

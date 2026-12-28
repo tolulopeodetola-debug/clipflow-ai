@@ -14,9 +14,15 @@ The review index checks media location, job, quality and length. For equal-size 
 
 One local API process owns the managed child handles. Child startup uses an allowlist of environment variables, local models and offline supervision. A filesystem lock prevents overlapping supervisors on the same installation. Process state and persisted heartbeats are separate signals. A stale heartbeat never authorizes signalling an arbitrary PID. Run a single API instance on loopback.
 
+## V2 delivery consistency
+
+The calendar, library and upload preparation consult the same manual plan blocker. A library export with multiple active plans requires a destination choice in Schedule. Preview remains available for editorial work. A manual publication report closes local planning and preserves a distinct refill hold until provider verification. It never establishes verified metrics or authorizes deletion.
+
+Staging reserves a plan revision under a short write lock and releases it before upload. The object key includes the plan and nominated render digest. The uploader checks the bytes again before sending. Another short transaction checks the revision, permissions, nomination and digest before retaining a receipt. If an external write completes during a competing decision, inspect storage independently. ClipFlow cannot undo that remote write. The receipt stores no bearer URL. Preview and dispatch reproduce the URL with its original signing time and verify its hash. A change to the binding, media or schedule, or insufficient remaining link life, prevents submission. A storage receipt records the upload response. It cannot prove the object will remain accessible.
+
 ## V2 editing and feedback
 
-Caption edits render to unique paths. After rendering, a short write transaction checks the source and active handoff again, allocates the next candidate version and stores a separate clip with its own QC. Consumers of the captions PUT must follow the returned clip ID. A trim creates a new interval for scoring and shifts retained captions to the new start. The editor deduplicates renders by source file attributes, version, watermark, script and settings. Smart crop uses relative lower-face motion when several faces are present, with a largest-face fallback. This visual heuristic can miss the speaker. Inspect the draft frame and adjust the crop manually if needed.
+Caption edits render to unique paths. After rendering, a short write transaction checks the source and active handoff again, allocates the next candidate version and stores a separate clip with its own QC. Consumers of the captions PUT must follow the returned clip ID. A trim creates a new interval for scoring and shifts retained captions to the new start. The editor deduplicates renders by source file attributes, version, watermark, script and settings. Smart crop weights lower-face motion by local audio energy when several faces are present. It skips quiet samples and falls back to visual evidence if audio is unavailable. Music and overlapping voices can mislead this heuristic. Inspect the draft frame and adjust the crop manually if needed.
 
 The processing loop started from the dashboard samples disk, memory and load before admitting new jobs. It can reduce concurrency or pause admissions without interrupting active FFmpeg work. The scheduler still serializes claims and keeps one running job per profile.
 
@@ -43,7 +49,7 @@ The supervisor and standalone profile pools recheck admission at slot entry. Rev
 
 ## Database
 
-[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0023. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
+[Local SQLite DDL](local.sql) and [fresh migration DDL](fresh.sql) contain schema only. Both are at revision 0024. Constraint ordering differs. [ORM DDL](orm.sql) reflects application metadata. Alembic owns migrations. init_db checks heads and table presence. Never assume those checks prove full schema equivalence.
 
 | Revisions | Tables and responsibility |
 |---|---|
@@ -66,6 +72,7 @@ The supervisor and standalone profile pools recheck admission at slot entry. Rev
 | 0021 | publishing_handoffs retains withdrawn history. Partial unique indexes enforce one active handoff per clip and lifecycle. autopilot_events records a human return from queued to awaiting eligibility. |
 | 0022 | delivery_events.media_sha256 binds new submitting events to validated media. Existing rows stay null. |
 | 0023 | plan_decisions retains plan history and unique owner-reported post IDs. edit_lineage links derived cuts to a parent and root and deduplicates identical render requests. |
+| 0024 | staged_media stores one receipt per plan, including the object key, media and URL fingerprints, issue time, expiry and scheduled time. |
 
 ## HTTP surface
 
